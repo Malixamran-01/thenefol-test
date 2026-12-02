@@ -175,6 +175,7 @@ const Layout = () => {
         },
         { name: 'Shipments', href: '/loginasadmin/shipments', current: location.pathname === '/loginasadmin/shipments' },
         { name: 'Returns', href: '/loginasadmin/returns', current: location.pathname === '/loginasadmin/returns' },
+        { name: 'Cancellations & refunds', href: '/loginasadmin/cancellations', current: location.pathname === '/loginasadmin/cancellations' },
         { name: 'POS system', href: '/loginasadmin/pos', current: location.pathname === '/loginasadmin/pos' },
         { name: 'Cart & checkout', href: '/loginasadmin/cart-checkout', current: location.pathname === '/loginasadmin/cart-checkout' },
       ],

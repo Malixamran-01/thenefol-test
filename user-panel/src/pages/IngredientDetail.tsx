@@ -1,241 +1,195 @@
-import React, { useState, useEffect } from 'react'
-import { ArrowLeft, X } from 'lucide-react'
+import React, { useEffect, useState } from 'react'
+import { ArrowLeft, ChevronRight } from 'lucide-react'
 import { getOptimizedImage } from '../utils/imageOptimizer'
+import { NEFOL_HASH_ROUTE_CHANGE } from '../utils/hashRouteEvents'
+import { INGREDIENT_META } from '../constants/ingredientMeta'
 import { ingredients } from './Ingredients'
 
+const idFromHash = () => (window.location.hash || '').match(/^#\/user\/ingredients\/([^?#/]+)/)?.[1] ?? ''
+
+const LISTING_HASH = '#/user/ingredients'
+
+/** "**bold**" spans inside one line → <strong>. */
+function inline(text: string): React.ReactNode[] {
+  return text.split(/(\*\*[^*]+\*\*)/g).filter(Boolean).map((part, i) =>
+    part.startsWith('**') && part.endsWith('**') ? <strong key={i}>{part.slice(2, -2)}</strong> : part
+  )
+}
+
+/**
+ * Ingredient article text: a line that is only "**Heading**" becomes a heading, every other line a
+ * paragraph (with "**Label**: text" kept bold inline).
+ */
+function ArticleText({ text, skipTitle = false }: { text: string; skipTitle?: boolean }) {
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean)
+  // The in-depth text opens with "**NAME - COMPREHENSIVE DETAILED INFORMATION**"; the page has its own title.
+  if (skipTitle && /^\*\*.*detailed information.*\*\*$/i.test(lines[0] || '')) lines.shift()
+  return (
+    <>
+      {lines.map((line, i) => {
+        const heading = line.match(/^\*\*([^*]+?)\*\*:?$/)
+        return heading ? <h3 key={i}>{heading[1]}</h3> : <p key={i}>{inline(line)}</p>
+      })}
+    </>
+  )
+}
+
 export default function IngredientDetail() {
-  const [ingredient, setIngredient] = useState<typeof ingredients[0] | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [id, setId] = useState(idFromHash)
 
   useEffect(() => {
-    const loadIngredient = () => {
-      const hash = window.location.hash || '#/'
-      const match = hash.match(/^#\/user\/ingredients\/([^?#]+)/)
-      const ingredientId = match?.[1]
-      
-      if (!ingredientId) {
-        setLoading(false)
-        return
-      }
-
-      // Find ingredient by ID
-      const foundIngredient = ingredients.find(ing => ing.id === ingredientId)
-      if (foundIngredient) {
-        setIngredient(foundIngredient)
-      }
-      setLoading(false)
+    const sync = () => setId(idFromHash())
+    window.addEventListener('hashchange', sync)
+    window.addEventListener(NEFOL_HASH_ROUTE_CHANGE, sync)
+    return () => {
+      window.removeEventListener('hashchange', sync)
+      window.removeEventListener(NEFOL_HASH_ROUTE_CHANGE, sync)
     }
-
-    loadIngredient()
   }, [])
 
+  const ingredient = ingredients.find((ing) => ing.id === id)
+  const meta = ingredient ? INGREDIENT_META[ingredient.id] : undefined
+
+  // Came here from a product page or the listing → go back there; opened directly → the listing.
   const handleBack = () => {
-    window.location.hash = '#/user/ingredients'
-  }
-
-  const handleClose = () => {
-    window.location.hash = '#/user/ingredients'
-  }
-
-  if (loading) {
-    return (
-      <main className="min-h-screen py-10" style={{backgroundColor: 'var(--nf-surface-soft)'}}>
-        <div className="mx-auto max-w-4xl px-4">
-          <div className="text-center py-12">
-            <p style={{color: '#9DB4C0'}}>Loading ingredient...</p>
-          </div>
-        </div>
-      </main>
-    )
+    if (window.history.length > 1) window.history.back()
+    else window.location.hash = LISTING_HASH
   }
 
   if (!ingredient) {
     return (
-      <main className="min-h-screen py-10" style={{backgroundColor: 'var(--nf-surface-soft)'}}>
-        <div className="mx-auto max-w-4xl px-4">
-          <div className="text-center py-12">
-            <p className="text-red-600 mb-4">Ingredient not found</p>
-            <button
-              onClick={handleBack}
-              className="inline-flex items-center gap-2 px-6 py-3 text-white font-medium transition-all duration-300 text-sm tracking-wide uppercase shadow-lg rounded-lg"
-              style={{backgroundColor: 'var(--nf-primary)'}}
-              onMouseEnter={(e) => e.currentTarget.style.backgroundColor = 'var(--nf-primary-hover)'}
-              onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'var(--nf-primary)'}
-            >
-              <ArrowLeft className="w-4 h-4" />
-              Back to Ingredients
-            </button>
-          </div>
+      <main className="nf-ing-detail min-h-screen px-4 py-16">
+        <div className="mx-auto max-w-md text-center">
+          <h1 className="text-2xl font-semibold" style={{ color: 'var(--nf-heading)' }}>Ingredient not found</h1>
+          <p className="mt-2 text-sm" style={{ color: 'var(--nf-text-muted)' }}>
+            We couldn't find that ingredient. Browse the full list instead.
+          </p>
+          <a href={LISTING_HASH} className="nf-ing-detail__btn nf-ing-detail__btn--primary mt-6">
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            All ingredients
+          </a>
         </div>
       </main>
     )
   }
 
   return (
-    <main className="min-h-screen py-10" style={{backgroundColor: 'var(--nf-surface-soft)'}}>
-      <div className="mx-auto max-w-4xl px-4">
-        {/* Back Button */}
-        <button
-          onClick={handleBack}
-          className="mb-6 inline-flex items-center gap-2 text-sm font-medium transition-colors hover:opacity-80"
-          style={{color: 'var(--nf-heading)'}}
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Back to Ingredients
-        </button>
+    <main className="nf-ing-detail min-h-screen">
+      <div className="mx-auto max-w-6xl px-4 sm:px-6 py-6 sm:py-10">
+        {/* Breadcrumb */}
+        <nav aria-label="Breadcrumb" className="mb-5 sm:mb-6 flex flex-wrap items-center gap-1 text-xs sm:text-sm" style={{ color: 'var(--nf-text-muted)' }}>
+          <a href="#/user/" className="nf-ing-detail__crumb">Home</a>
+          <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+          <a href={LISTING_HASH} className="nf-ing-detail__crumb">Ingredients</a>
+          <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+          <span aria-current="page" style={{ color: 'var(--nf-text)' }}>{ingredient.name}</span>
+        </nav>
 
-        {/* Ingredient Content */}
-        <article className="bg-white rounded-lg shadow-sm overflow-hidden">
-          {/* Desktop Layout: Image on Left, Text on Right */}
-          <div className="hidden md:flex md:flex-row gap-0">
-            {/* Image on Left */}
-            <div className="relative w-1/2 min-h-[600px] flex-shrink-0">
-              <img 
-                src={getOptimizedImage(ingredient.image)} 
-                alt={ingredient.name}
-                className="w-full h-full object-cover"
-              />
-            </div>
-            {/* Text Content on Right */}
-            <div className="w-1/2 p-8 lg:p-12 overflow-y-auto">
-              {/* Title */}
-              <h1 className="text-3xl lg:text-4xl font-serif mb-6" style={{
-                color: 'var(--nf-heading)', 
-                fontWeight: 600, 
-                letterSpacing: '-0.01em',
-                lineHeight: '1.3',
-                fontFamily: 'Georgia, "Times New Roman", serif'
-              }}>
-                {ingredient.name}
-              </h1>
-
-              {/* Description */}
-              {ingredient.description && (
-                <div 
-                  className="prose prose-lg max-w-none mb-8"
-                  style={{
-                    color: 'var(--nf-text)',
-                    lineHeight: '1.8',
-                    fontSize: '1.0625rem',
-                    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"',
-                    fontWeight: 400,
-                    letterSpacing: '0.01em'
-                  }}
-                >
-                  <div 
-                    dangerouslySetInnerHTML={{
-                      __html: ingredient.description.replace(/\*\*(.*?)\*\*/g, '<strong style="color: var(--nf-text); font-size: 1.1em; font-weight: bold;">$1</strong>')
-                    }}
-                  />
-                </div>
-              )}
-
-              {/* Detailed Info */}
-              {ingredient.detailedInfo && (
-                <div 
-                  className="prose prose-lg max-w-none mb-8"
-                  style={{
-                    color: 'var(--nf-text)',
-                    lineHeight: '1.8',
-                    fontSize: '1.0625rem',
-                    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"',
-                    fontWeight: 400,
-                    letterSpacing: '0.01em'
-                  }}
-                >
-                  <div 
-                    dangerouslySetInnerHTML={{
-                      __html: ingredient.detailedInfo.replace(/\*\*(.*?)\*\*/g, '<strong style="color: var(--nf-text); font-size: 1.2em; font-weight: bold;">$1</strong>')
-                    }}
-                  />
-                </div>
-              )}
-            </div>
+        {/* Hero */}
+        <section className="nf-ing-detail__card grid overflow-hidden md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+          <div className="relative aspect-[4/3] md:aspect-auto md:min-h-[420px]" style={{ background: 'var(--nf-primary-lighter)' }}>
+            <img
+              src={getOptimizedImage(ingredient.image)}
+              alt={ingredient.name}
+              className="absolute inset-0 h-full w-full object-cover"
+              onError={(e) => { e.currentTarget.style.visibility = 'hidden' }}
+            />
           </div>
 
-          {/* Mobile Layout: Image Above, Content Below */}
-          <div className="md:hidden">
-            <div className="relative w-full h-96">
-              <img 
-                src={getOptimizedImage(ingredient.image)} 
-                alt={ingredient.name}
-                className="w-full h-full object-cover"
-              />
+          <div className="p-5 sm:p-8 lg:p-10">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.2em]" style={{ color: 'var(--nf-primary)' }}>
+                Ingredient
+              </span>
+              {meta && <span className="nf-ing-detail__chip">{meta.tag}</span>}
             </div>
-          </div>
 
-          {/* Post Content - Mobile or when no image */}
-          <div className="p-8 md:hidden">
-            {/* Title */}
-            <h1 className="text-4xl font-serif mb-6" style={{color: 'var(--nf-heading)', fontWeight: 600, letterSpacing: '-0.02em'}}>
+            <h1 className="mt-3 text-3xl sm:text-4xl font-semibold leading-tight" style={{ color: 'var(--nf-heading)' }}>
               {ingredient.name}
             </h1>
-
-            {/* Description */}
-            {ingredient.description && (
-              <div 
-                className="prose prose-lg max-w-none mb-8"
-                style={{
-                  color: 'var(--nf-text)',
-                  lineHeight: '1.8',
-                  fontSize: '1.0625rem',
-                  fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"',
-                  fontWeight: 400,
-                  letterSpacing: '0.01em'
-                }}
-              >
-                <div 
-                  dangerouslySetInnerHTML={{
-                    __html: ingredient.description.replace(/\*\*(.*?)\*\*/g, '<strong style="color: var(--nf-text); font-size: 1.1em; font-weight: bold;">$1</strong>')
-                  }}
-                />
-              </div>
+            {meta && (
+              <p className="mt-2 text-sm italic" style={{ color: 'var(--nf-text-muted)' }}>
+                {meta.sci} <span className="not-italic" aria-hidden="true">·</span> <span className="not-italic">{meta.origin}</span>
+              </p>
             )}
 
-            {/* Detailed Info */}
-            {ingredient.detailedInfo && (
-              <div 
-                className="prose prose-lg max-w-none mb-8"
-                style={{
-                  color: 'var(--nf-text)',
-                  lineHeight: '1.8',
-                  fontSize: '1.0625rem',
-                  fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"',
-                  fontWeight: 400,
-                  letterSpacing: '0.01em'
-                }}
-              >
-                <div 
-                  dangerouslySetInnerHTML={{
-                    __html: ingredient.detailedInfo.replace(/\*\*(.*?)\*\*/g, '<strong style="color: var(--nf-text); font-size: 1.2em; font-weight: bold;">$1</strong>')
-                  }}
-                />
-              </div>
+            {meta && (
+              <>
+                <p className="mt-5 text-base leading-relaxed" style={{ color: 'var(--nf-text)' }}>{meta.snippet}</p>
+
+                <ul className="mt-5 flex flex-wrap gap-2" aria-label="Key benefits">
+                  {meta.benefits.map((b) => (
+                    <li key={b} className="nf-ing-detail__benefit">{b}</li>
+                  ))}
+                </ul>
+
+                <dl className="mt-6 grid grid-cols-3 gap-2 sm:gap-3">
+                  {meta.stats.map(([val, label]) => (
+                    <div key={label} className="nf-ing-detail__stat">
+                      <dt className="order-2 mt-1 text-[10px] sm:text-[11px] uppercase tracking-wider" style={{ color: 'var(--nf-text-muted)' }}>{label}</dt>
+                      <dd className="order-1 text-sm sm:text-lg font-semibold leading-tight" style={{ color: 'var(--nf-primary-dark)' }}>{val}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </>
             )}
           </div>
-        </article>
+        </section>
 
-        {/* Back and Close Buttons */}
-        <div className="mt-8 flex items-center justify-center gap-4">
-          <button
-            onClick={handleBack}
-            className="inline-flex items-center gap-2 px-6 py-3 text-white font-medium transition-all duration-300 text-sm tracking-wide uppercase shadow-lg rounded-lg hover:opacity-90"
-            style={{backgroundColor: 'var(--nf-heading)'}}
-          >
-            <ArrowLeft className="w-4 h-4" />
+        {/* Article */}
+        <div className="mt-8 sm:mt-10 grid gap-8 lg:grid-cols-[minmax(0,1fr)_300px]">
+          <article className="nf-ing-detail__card nf-ing-detail__prose p-5 sm:p-8 lg:p-10">
+            {ingredient.description && (
+              <section>
+                <h2>Overview</h2>
+                <ArticleText text={ingredient.description} />
+              </section>
+            )}
+            {ingredient.detailedInfo && (
+              <section className="mt-10">
+                <h2>In depth</h2>
+                <ArticleText text={ingredient.detailedInfo} skipTitle />
+              </section>
+            )}
+          </article>
+
+          {meta && (
+            <aside className="lg:sticky lg:top-24 self-start space-y-4">
+              <div className="nf-ing-detail__card p-5">
+                <h2 className="text-xs font-semibold uppercase tracking-[0.18em]" style={{ color: 'var(--nf-heading)' }}>Efficacy profile</h2>
+                <div className="mt-4 space-y-3">
+                  {meta.bars.map(([label, pct]) => (
+                    <div key={label}>
+                      <div className="flex justify-between text-xs" style={{ color: 'var(--nf-text-muted)' }}>
+                        <span>{label}</span>
+                        <span>{pct}</span>
+                      </div>
+                      <div className="mt-1 h-1.5 overflow-hidden rounded-full" style={{ background: 'var(--nf-primary-light)' }}>
+                        <div className="h-full rounded-full" style={{ width: `${pct}%`, background: 'var(--nf-primary)' }} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="nf-ing-detail__card p-5">
+                <h2 className="text-xs font-semibold uppercase tracking-[0.18em]" style={{ color: 'var(--nf-heading)' }}>Find it in our range</h2>
+                <p className="mt-2 text-sm" style={{ color: 'var(--nf-text-muted)' }}>
+                  Discover products made with {ingredient.name}.
+                </p>
+                <a href="#/user/shop" className="nf-ing-detail__btn nf-ing-detail__btn--primary mt-4 w-full">Shop now</a>
+              </div>
+            </aside>
+          )}
+        </div>
+
+        <div className="mt-10 flex flex-wrap items-center justify-center gap-3">
+          <button type="button" onClick={handleBack} className="nf-ing-detail__btn nf-ing-detail__btn--secondary">
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             Back
           </button>
-          {/* <button
-            onClick={handleClose}
-            className="inline-flex items-center gap-2 px-6 py-3 text-gray-700 font-medium transition-all duration-300 text-sm tracking-wide uppercase shadow-lg rounded-lg hover:opacity-90 border-2"
-            style={{borderColor: 'var(--nf-heading)', backgroundColor: 'transparent', color: 'var(--nf-heading)'}}
-          >
-            <X className="w-4 h-4" />
-            Close
-          </button> */}
+          <a href={LISTING_HASH} className="nf-ing-detail__btn nf-ing-detail__btn--primary">All ingredients</a>
         </div>
       </div>
     </main>
   )
 }
-

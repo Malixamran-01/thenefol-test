@@ -1,6 +1,7 @@
 import { Request, Response } from 'express'
 import { Pool } from 'pg'
 import { sendError, sendSuccess, validateRequired } from '../utils/apiHelpers'
+import { approvedCancellationForOrder, refundCancellation } from '../services/cancellationRefund'
 
 export async function bulkUpdateOrderStatus(pool: Pool, req: Request, res: Response) {
   try {
@@ -9,11 +10,35 @@ export async function bulkUpdateOrderStatus(pool: Pool, req: Request, res: Respo
     if (validationError) return sendError(res, 400, validationError)
     const ids = Array.isArray(orderIds) ? orderIds : []
     if (ids.length === 0) return sendError(res, 400, 'orderIds must be non-empty array')
+    // Orders being cancelled now (not ones already cancelled) also get a cancellation record and a refund
+    const { rows: toCancel } =
+      status === 'cancelled'
+        ? await pool.query(
+            `select id, order_number, total from orders where id = any($1::int[]) and status <> 'cancelled'`,
+            [ids]
+          )
+        : { rows: [] as any[] }
+
     const { rows } = await pool.query(
       `update orders set status = $2, updated_at = now() where id = any($1::int[]) returning id, status`,
       [ids, status]
     )
-    sendSuccess(res, { updated: rows.length })
+
+    const refunds: Record<string, number> = {}
+    const failures: { order_number: string; error: string }[] = []
+    for (const order of toCancel) {
+      try {
+        const cancellationId = await approvedCancellationForOrder(pool, order, 'Cancelled by admin (bulk)')
+        const outcome = await refundCancellation(pool, cancellationId)
+        refunds[outcome.status] = (refunds[outcome.status] || 0) + 1
+        if (outcome.status === 'failed') failures.push({ order_number: order.order_number, error: outcome.error })
+      } catch (err: any) {
+        refunds.failed = (refunds.failed || 0) + 1
+        failures.push({ order_number: order.order_number, error: String(err?.message || err) })
+      }
+    }
+
+    sendSuccess(res, { updated: rows.length, ...(toCancel.length ? { refunds, refund_failures: failures } : {}) })
   } catch (err) {
     sendError(res, 500, 'Bulk update order status failed', err)
   }

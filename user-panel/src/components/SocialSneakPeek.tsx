@@ -133,7 +133,7 @@ export default function SocialSneakPeek() {
   }
 
   return (
-    <section className="nf-section bg-white" aria-labelledby="community-section-heading">
+    <section className="nf-section nf-community bg-white" aria-labelledby="community-section-heading">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="nf-section-head">
           <h2 id="community-section-heading" className="nf-section-title">

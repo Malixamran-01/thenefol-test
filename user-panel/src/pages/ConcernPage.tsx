@@ -7,6 +7,7 @@ import { useConcerns, type Concern } from '../hooks/useConcerns'
 import { useProductReviewStats } from '../hooks/useProductReviewStats'
 import JustLandedProductCard from '../components/JustLandedProductCard'
 import ConcernThumb from '../components/ConcernThumb'
+import { IMAGE_GUIDES, LOCAL_BANNERS, guideImage, localConcernBanner } from '../utils/devImageGuides'
 import type { Product } from '../types'
 
 type ConcernDetail = {
@@ -225,8 +226,8 @@ function ConcernHero({ data }: { data: ConcernDetail }) {
             <div className="absolute inset-0 hidden items-center md:flex" style={{ background: 'linear-gradient(90deg, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.15) 45%, rgba(0,0,0,0) 70%)' }}>
               <div className="mx-auto w-full max-w-6xl px-6">
                 <div className="max-w-md text-white">
-                  {data.headline && <p className="text-3xl font-light leading-tight lg:text-4xl" style={headingFont}>{data.headline}</p>}
-                  {data.subheadline && <p className="mt-3 text-base opacity-90">{data.subheadline}</p>}
+                  {data.headline && <p className="text-3xl font-light leading-tight lg:text-4xl" style={{ ...headingFont, color: '#FFFFFF' }}>{data.headline}</p>}
+                  {data.subheadline && <p className="mt-3 text-base" style={{ color: 'rgba(255,255,255,0.9)' }}>{data.subheadline}</p>}
                 </div>
               </div>
             </div>
@@ -287,7 +288,22 @@ export default function ConcernPage({ slug }: { slug: string }) {
       .then(async (r) => {
         if (!alive) return
         if (!r.ok) { setStatus('missing'); return }
-        setData(await r.json())
+        const detail: ConcernDetail = await r.json()
+        // Dev `?banners`: banner files from user-panel/dev-preview, to check artwork before uploading it
+        if (LOCAL_BANNERS) {
+          detail.banner_url = localConcernBanner(detail.slug || slug, 'desktop')
+          detail.banner_mobile_url = localConcernBanner(detail.slug || slug, 'phone')
+        }
+        // Dev `?guides`: fill empty image slots with labelled grids (and sample overlay text) to plan artwork
+        if (IMAGE_GUIDES) {
+          detail.image_url ||= guideImage('tile', detail.name)
+          detail.banner_url ||= guideImage('banner', detail.name)
+          detail.banner_mobile_url ||= guideImage('bannerMobile', detail.name)
+          detail.headline ||= 'Banner headline sits here'
+          detail.subheadline ||= 'Optional subheadline: a line or two over the left of the banner.'
+          detail.about_body ||= 'Sample "Know your concern" text, shown so the square tile image appears beside it.\n\nAdd this copy in Admin → Catalog → Concerns.'
+        }
+        setData(detail)
         setStatus('ready')
       })
       .catch(() => alive && setStatus('missing'))

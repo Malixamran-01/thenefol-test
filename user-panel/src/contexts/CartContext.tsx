@@ -262,7 +262,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         return next
       }
       try {
-        window.dispatchEvent(new CustomEvent('cart:item-added', { detail: { title: p.title } }))
+        window.dispatchEvent(new CustomEvent('cart:item-added', { detail: { title: p.title, image: p.listImage } }))
       } catch (err) {
         console.error('Failed to dispatch cart:item-added event', err)
       }
@@ -305,7 +305,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           await cartAPI.addToCart(p.id, quantity)
           await loadCartRef.current()
           try {
-            window.dispatchEvent(new CustomEvent('cart:item-added', { detail: { title: p.title } }))
+            window.dispatchEvent(new CustomEvent('cart:item-added', { detail: { title: p.title, image: p.listImage } }))
           } catch (err) {
             console.error('Failed to dispatch cart:item-added event', err)
           }

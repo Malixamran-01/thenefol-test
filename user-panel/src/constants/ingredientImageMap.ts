@@ -76,6 +76,50 @@ export const INGREDIENT_IMAGE_MAP: Record<string, string> = {
   glycerol: '/IMAGES/Glycerin.webp',
 }
 
+/** Image path → ingredient page id (`#/user/ingredients/<id>`), one entry per image above. */
+export const INGREDIENT_PAGE_IDS: Record<string, string> = {
+  '/IMAGES/blue pea.webp': 'blue-tea',
+  '/IMAGES/charcoal.webp': 'charcoal',
+  '/IMAGES/yuja.webp': 'yuja',
+  '/IMAGES/papaya.webp': 'papaya',
+  '/IMAGES/shea butter.webp': 'shea-butter',
+  '/IMAGES/coconut-oil.webp': 'coconut-oil',
+  '/IMAGES/mulberry.webp': 'mulberry',
+  '/IMAGES/grapeseed.webp': 'grapeseed',
+  '/IMAGES/AHA & BHA.webp': 'aha-bha',
+  '/IMAGES/Amla.webp': 'amla',
+  '/IMAGES/Argan Oils.webp': 'argan-oils',
+  '/IMAGES/Biotin.webp': 'biotin',
+  '/IMAGES/Blueberry.webp': 'blueberry',
+  '/IMAGES/Brahmi.webp': 'brahmi',
+  '/IMAGES/Flaxseed.webp': 'flaxseed',
+  '/IMAGES/Green Tea.webp': 'green-tea',
+  '/IMAGES/Juniper Berry.webp': 'juniper-berry',
+  '/IMAGES/Kakadu Plum.webp': 'kakadu-plum',
+  '/IMAGES/Kale Leaf.webp': 'kale-leaf',
+  '/IMAGES/Kaolin Clay.webp': 'kaolin-clay',
+  '/IMAGES/Mustard.webp': 'mustard',
+  '/IMAGES/Olive Squalane.webp': 'olive-squalane',
+  '/IMAGES/saw palmetto.webp': 'palmetto',
+  '/IMAGES/Quinoa.webp': 'quinoa',
+  '/IMAGES/Rice Powder.webp': 'rice-powder',
+  '/IMAGES/Saffron.webp': 'saffron',
+  '/IMAGES/Sesame.webp': 'sesame',
+  '/IMAGES/Tapioca Starch.webp': 'tapioca-starch',
+  '/IMAGES/Tea Tree.webp': 'tea-tree',
+  '/IMAGES/Vitamin C & B5.webp': 'vitamin-c-b5',
+  '/IMAGES/white tea.webp': 'white-tea',
+  '/IMAGES/Yellow Dragon.webp': 'yellow-dragon',
+  '/IMAGES/C13-14 Isoparaffin.webp': 'c13-14-isoparaffin',
+  '/IMAGES/rose extract ROS.webp': 'rose-extract-ros',
+  '/IMAGES/almond oil.webp': 'almond-oil',
+  '/IMAGES/centella asiatica.webp': 'centella-asiatica',
+  '/IMAGES/fenugreek oil.webp': 'fenugreek-oil',
+  '/IMAGES/Chamomile.webp': 'chamomile',
+  '/IMAGES/ylang ylang.webp': 'ylang-ylang',
+  '/IMAGES/Glycerin.webp': 'glycerin',
+}
+
 const normalizeIngredientName = (name: string) =>
   name
     .toLowerCase()
@@ -129,7 +173,8 @@ const DESCRIPTOR_WORDS = new Set([
   'flower', 'root', 'hair', 'essential', 'berry', 'juice', 'starch', 'natural', 'pure', 'organic',
 ])
 
-export type IngredientTile = { name: string; benefit: string; image: string }
+/** `id` is the ingredient page id, or '' if the image has no page. */
+export type IngredientTile = { name: string; benefit: string; image: string; id: string }
 
 /**
  * Split an "Ingredient Benefits" cell into its statements. The CSV writes them as
@@ -190,7 +235,7 @@ export function getIngredientTiles(names: string[], benefitsText = ''): Ingredie
         name = entry.replace(/\s*\([^)]{21,}\)/g, '').replace(/[.\s]+$/, '').trim() // drop long INCI notes
         if (name === name.toLowerCase()) name = titleCase(name)
       }
-      tiles.push({ name, benefit: benefitFor(match.image, segments), image: match.image })
+      tiles.push({ name, benefit: benefitFor(match.image, segments), image: match.image, id: INGREDIENT_PAGE_IDS[match.image] || '' })
     }
   })
   return tiles

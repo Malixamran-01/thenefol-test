@@ -1,159 +1,95 @@
-import React, { useState, useEffect, useMemo } from 'react'
-import ReviewsLink from './ReviewsLink'
+import { useState, useEffect, useMemo } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { getApiBase } from '../utils/apiBase'
-import { getHeaders, getSessionId } from '../utils/session'
+import { getHeaders } from '../utils/session'
 import { useAuth } from '../contexts/AuthContext'
-import PricingDisplay from './PricingDisplay'
 import { useProductReviewStats } from '../hooks/useProductReviewStats'
-import { getProductRating, getProductReviewCount, hasVerifiedReviews } from '../utils/product_reviews'
-import VerifiedBadge from './VerifiedBadge'
-import CardHoverImage, { hoverImageOf } from './CardHoverImage'
-import ProductCardBadges from './ProductCardBadges'
+import { mapProductRow } from '../hooks/useProducts'
+import JustLandedProductCard from './JustLandedProductCard'
+import type { Product } from '../types'
 
 interface RecentlyViewedProps {
   limit?: number
   className?: string
+  /** Product the shopper is on now: left out, since its card would only link back to this page */
+  excludeSlug?: string
 }
 
-export default function RecentlyViewed({ 
-  limit = 8,
-  className = '' 
-}: RecentlyViewedProps) {
-  const [products, setProducts] = useState<any[]>([])
+const PER_PAGE = 4
+
+const readLocalViewed = (): string[] => {
+  try {
+    const list = JSON.parse(localStorage.getItem('recently_viewed') || '[]')
+    return Array.isArray(list) ? list.map(String) : []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Products the shopper looked at recently, as the site's standard product cards (open the product,
+ * add to cart, wishlist). Swipe row on phones, 4-up pages with arrows from tablet up.
+ */
+export default function RecentlyViewed({ limit = 8, className = '', excludeSlug }: RecentlyViewedProps) {
+  const [rows, setRows] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
-  const [currentPage, setCurrentPage] = useState(0)
-  const productsPerPage = 4
+  const [page, setPage] = useState(0)
   const { isAuthenticated } = useAuth()
-  
-  // Get all product slugs for batch fetching review stats
-  const productSlugs = useMemo(() => {
-    return products.map(p => p.slug || '').filter(slug => slug)
-  }, [products])
-  
-  // Fetch review stats for all products
-  const { stats: reviewStats } = useProductReviewStats(productSlugs)
-  
-  // Calculate pagination
-  const totalPages = Math.ceil(products.length / productsPerPage)
-  const startIndex = currentPage * productsPerPage
-  const endIndex = startIndex + productsPerPage
-  const visibleProducts = products.slice(startIndex, endIndex)
-  
+
+  const products: Product[] = useMemo(
+    () =>
+      rows
+        .map(mapProductRow)
+        .filter((p) => p.slug && p.title && p.slug !== excludeSlug)
+        .slice(0, limit),
+    [rows, excludeSlug, limit]
+  )
+
+  const { stats: reviewStats } = useProductReviewStats(useMemo(() => products.map((p) => p.slug), [products]))
+
+  const totalPages = Math.max(1, Math.ceil(products.length / PER_PAGE))
+  const currentPage = Math.min(page, totalPages - 1)
   const canGoPrevious = currentPage > 0
   const canGoNext = currentPage < totalPages - 1
-  
-  const handlePrevious = () => {
-    if (canGoPrevious) {
-      setCurrentPage(prev => prev - 1)
-    }
-  }
-  
-  const handleNext = () => {
-    if (canGoNext) {
-      setCurrentPage(prev => prev + 1)
-    }
-  }
-
-  useEffect(() => {
-    fetchRecentlyViewed()
-    setCurrentPage(0) // Reset to first page when products change
-    
-    // Sync localStorage with backend
-    syncLocalStorageToBackend()
-  }, [isAuthenticated])
-
-  const syncLocalStorageToBackend = async () => {
-    try {
-      const localViewed = JSON.parse(localStorage.getItem('recently_viewed') || '[]')
-      if (localViewed.length === 0) return
-
-      const apiBase = getApiBase()
-      for (const productId of localViewed.slice(0, 10)) {
-        try {
-          const response = await fetch(`${apiBase}/api/products/${productId}/view`, {
-            method: 'POST',
-            credentials: 'include',
-            headers: getHeaders(),
-            body: JSON.stringify({ source: 'localStorage_sync' })
-          })
-          // Only log errors for actual failures, not 404s (product doesn't exist)
-          if (!response.ok && response.status !== 404) {
-            console.error('Failed to sync product view:', response.status, response.statusText)
-          }
-        } catch (err) {
-          // Silently ignore network errors for tracking
-        }
-      }
-    } catch (error) {
-      console.error('Failed to sync localStorage:', error)
-    }
-  }
-
-  const normalizeImageUrl = (imageUrl: string | undefined): string => {
-    if (!imageUrl) return ''
-    if (/^https?:\/\//i.test(imageUrl)) return imageUrl
-    const apiBase = getApiBase()
-    const base = apiBase.replace(/\/$/, '')
-    const path = imageUrl.startsWith('/') ? imageUrl : `/${imageUrl}`
-    return `${base}${path}`
-  }
 
   const fetchRecentlyViewed = async () => {
+    // One extra, so the list stays full after the current product is left out
+    const want = limit + 1
     try {
       setLoading(true)
       const apiBase = getApiBase()
-      
-      // First try from localStorage
-      const localViewed = JSON.parse(localStorage.getItem('recently_viewed') || '[]')
-      
-      // Then fetch from backend if authenticated
-      if (isAuthenticated) {
-        const response = await fetch(`${apiBase}/api/recommendations/recently-viewed?limit=${limit}`, {
-          credentials: 'include',
-          headers: getHeaders()
-        })
 
+      if (isAuthenticated) {
+        const response = await fetch(`${apiBase}/api/recommendations/recently-viewed?limit=${want}`, {
+          credentials: 'include',
+          headers: getHeaders(),
+        })
         if (response.ok) {
           const data = await response.json()
-          if (Array.isArray(data) && data.length > 0) {
-            // Normalize image URLs
-            const normalizedProducts = data.map((product: any) => ({
-              ...product,
-              listImage: normalizeImageUrl(product.list_image || product.listImage)
-            }))
-            setProducts(normalizedProducts)
+          const list = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : []
+          if (list.length > 0) {
+            setRows(list)
             return
           }
         }
       }
 
-      // Fallback to localStorage data
-      if (localViewed.length > 0) {
-        const apiBase = getApiBase()
-        const productPromises = localViewed.slice(0, limit).map(async (productId: string) => {
-          try {
-            const res = await fetch(`${apiBase}/api/products/${productId}`, {
-              credentials: 'include',
-              headers: getHeaders()
-            })
-            if (res.ok) {
-              const product = await res.json()
-              // Normalize image URL
-              return {
-                ...product,
-                listImage: normalizeImageUrl(product.list_image || product.listImage)
-              }
-            }
-          } catch (err) {
-            console.error('Failed to fetch product:', err)
-          }
-          return null
-        })
-
-        const fetchedProducts = (await Promise.all(productPromises)).filter(Boolean)
-        setProducts(fetchedProducts)
+      const ids = readLocalViewed().slice(0, want)
+      if (ids.length === 0) {
+        setRows([])
+        return
       }
+      const fetched = await Promise.all(
+        ids.map(async (id) => {
+          try {
+            const res = await fetch(`${apiBase}/api/products/${id}`, { credentials: 'include', headers: getHeaders() })
+            return res.ok ? await res.json() : null
+          } catch {
+            return null
+          }
+        })
+      )
+      setRows(fetched.filter(Boolean))
     } catch (error) {
       console.error('Failed to fetch recently viewed:', error)
     } finally {
@@ -161,148 +97,117 @@ export default function RecentlyViewed({
     }
   }
 
-  const updateLocalStorage = (productId: string | number) => {
-    try {
-      const current = JSON.parse(localStorage.getItem('recently_viewed') || '[]')
-      const updated = [String(productId), ...current.filter((id: string) => id !== String(productId))].slice(0, 20)
-      localStorage.setItem('recently_viewed', JSON.stringify(updated))
-    } catch (error) {
-      console.error('Failed to update localStorage:', error)
+  const syncLocalStorageToBackend = async () => {
+    const apiBase = getApiBase()
+    for (const productId of readLocalViewed().slice(0, 10)) {
+      try {
+        const response = await fetch(`${apiBase}/api/products/${productId}/view`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: getHeaders(),
+          body: JSON.stringify({ source: 'localStorage_sync' }),
+        })
+        if (!response.ok && response.status !== 404) {
+          console.error('Failed to sync product view:', response.status, response.statusText)
+        }
+      } catch {
+        // Tracking only: ignore network errors
+      }
     }
   }
 
   useEffect(() => {
-    // Listen for product views
-    const handleProductView = (e: CustomEvent) => {
-      const productId = e.detail?.productId
-      if (productId) {
-        updateLocalStorage(productId)
-        fetchRecentlyViewed()
-      }
-    }
+    fetchRecentlyViewed()
+    setPage(0)
+    syncLocalStorageToBackend()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated])
 
-    window.addEventListener('product-viewed' as any, handleProductView as EventListener)
-    return () => {
-      window.removeEventListener('product-viewed' as any, handleProductView as EventListener)
+  useEffect(() => {
+    // The product page announces each view: move it to the front and refresh the list
+    const handleProductView = (e: Event) => {
+      const productId = (e as CustomEvent).detail?.productId
+      if (!productId) return
+      try {
+        const updated = [String(productId), ...readLocalViewed().filter((id) => id !== String(productId))].slice(0, 20)
+        localStorage.setItem('recently_viewed', JSON.stringify(updated))
+      } catch {
+        // Storage full or blocked: the list just won't update
+      }
+      setPage(0)
+      fetchRecentlyViewed()
     }
+    window.addEventListener('product-viewed', handleProductView)
+    return () => window.removeEventListener('product-viewed', handleProductView)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  if (loading || products.length === 0) return null
+  if (loading && products.length === 0) return null
+  if (products.length === 0) return null
+
+  const pageProducts = products.slice(currentPage * PER_PAGE, currentPage * PER_PAGE + PER_PAGE)
 
   return (
-    <section className={`py-8 md:py-12 ${className}`}>
-      <div className="mx-auto max-w-7xl px-4">
-        <h2 className="text-2xl md:text-3xl font-serif mb-6" style={{color: 'var(--nf-heading)'}}>
+    <section className={`py-8 md:py-12 ${className}`} aria-labelledby="recently-viewed-heading">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <h2 id="recently-viewed-heading" className="mb-6 text-2xl font-serif md:text-3xl" style={{ color: 'var(--nf-heading)' }}>
           Recently Viewed
         </h2>
-        
-        <div className="relative">
-          <button
-            onClick={handlePrevious}
-            className={`absolute left-2 top-1/2 -translate-y-1/2 z-30 bg-white rounded-full p-3 shadow-lg hover:shadow-xl transition-all duration-300 ${
-              canGoPrevious ? 'opacity-100 hover:scale-110 cursor-pointer' : 'opacity-0 pointer-events-none'
-            }`}
-            style={{backgroundColor: '#fff'}}
-            aria-label="Previous"
-            disabled={!canGoPrevious}
-          >
-            <ChevronLeft className="w-6 h-6" style={{color: 'var(--nf-primary)'}} />
-          </button>
-          
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {visibleProducts.map((product) => {
-            const imageUrl = product.listImage || product.list_image || (product.pdp_images && product.pdp_images[0]) || ''
-            const normalizedImageUrl = normalizeImageUrl(imageUrl)
-            
-            return (
-            <a
-              key={product.id || product.slug}
-              href={`#/user/product/${product.slug}`}
-              data-hover-card
-              className="bg-white rounded-lg shadow-sm overflow-hidden group hover:shadow-xl transition-all duration-300 hover:-translate-y-1"
-            >
-              {normalizedImageUrl ? (
-                <div className="relative overflow-hidden aspect-square bg-gray-100">
-                  <img
-                    src={normalizedImageUrl}
-                    alt={product.title}
-                    className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
-                    onError={(e) => {
-                      // Hide image on error and show placeholder
-                      const target = e.target as HTMLImageElement
-                      target.style.display = 'none'
-                      const parent = target.parentElement
-                      if (parent) {
-                        parent.innerHTML = '<div class="w-full h-full bg-gray-200 flex items-center justify-center"><svg class="w-12 h-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg></div>'
-                      }
-                    }}
-                  />
-                  <CardHoverImage src={hoverImageOf(product, normalizedImageUrl, normalizeImageUrl)} />
-                  <ProductCardBadges details={product.details} />
-                </div>
-              ) : (
-                <div className="relative overflow-hidden aspect-square bg-gray-100 flex items-center justify-center">
-                  <svg className="w-12 h-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
-                  </svg>
-                </div>
-              )}
-              <div className="p-3">
-                <h3 className="text-sm font-medium mb-2 line-clamp-2" style={{color: 'var(--nf-heading)'}}>
-                  {product.title}
-                </h3>
-                {(() => {
-                  const slug = product.slug || ''
-                  // Use database stats if available, otherwise fallback to static
-                  const dbStats = reviewStats[slug]
-                  const rating = dbStats?.average_rating > 0 ? dbStats.average_rating : getProductRating(slug)
-                  const reviewCount = dbStats?.review_count > 0 ? dbStats.review_count : getProductReviewCount(slug)
-                  const hasVerified = dbStats?.verified_count > 0 || hasVerifiedReviews(slug)
-                  
-                  if (rating > 0) {
-                    return (
-                      <div className="flex items-center mb-2">
-                        <ReviewsLink slug={slug} nested className="inline-flex items-center" label={`Rated ${rating.toFixed(1)} out of 5 from ${reviewCount} reviews. See reviews`}><div className="flex text-yellow-400">
-                          {[...Array(5)].map((_, i) => {
-                            const filled = i < Math.round(rating)
-                            return (
-                              <svg key={i} className={`w-3 h-3 ${filled ? 'text-yellow-400' : 'text-gray-300'}`} fill={filled ? 'currentColor' : 'none'} stroke={filled ? 'none' : 'currentColor'} viewBox="0 0 20 20">
-                                <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-                              </svg>
-                            )
-                          })}
-                        </div>
-                        <span className="text-xs ml-1 font-light" style={{color: '#999'}}>{rating.toFixed(1)} ({reviewCount})</span></ReviewsLink>
-                        {hasVerified && (
-                          <VerifiedBadge size="sm" className="ml-1" />
-                        )}
-                      </div>
-                    )
-                  }
-                  // Same height as the rating row so cards line up
-                  return <div className="mb-2 h-5" aria-hidden="true" />
-                })()}
-                <PricingDisplay product={product} />
+
+        {/* Phones: swipe row, the next card peeking in */}
+        <div className="nefol-horizontal-carousel nf-recent__row md:hidden" aria-label="Recently viewed products">
+          {products.map((product, i) => (
+            <div key={product.slug} className="nefol-horizontal-carousel__slide nf-recent__slide h-full">
+              {/* globalIndex past the homepage Best Seller range: no best-seller badge here */}
+              <JustLandedProductCard product={product} globalIndex={1000 + i} csvProducts={[]} reviewStats={reviewStats} addToCart />
+            </div>
+          ))}
+        </div>
+
+        {/* Tablet and up: 4-up pages with side arrows */}
+        <div className="relative hidden md:block">
+          {totalPages > 1 && (
+            <>
+              <button
+                type="button"
+                onClick={() => setPage(currentPage - 1)}
+                disabled={!canGoPrevious}
+                className={`absolute left-0 top-1/2 z-10 flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white shadow-lg transition-all duration-300 ${
+                  canGoPrevious ? 'hover:scale-110 hover:shadow-xl' : 'pointer-events-none opacity-0'
+                }`}
+                aria-label="Previous recently viewed products"
+              >
+                <ChevronLeft className="h-5 w-5" style={{ color: 'var(--nf-primary)' }} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setPage(currentPage + 1)}
+                disabled={!canGoNext}
+                className={`absolute right-0 top-1/2 z-10 flex h-11 w-11 translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white shadow-lg transition-all duration-300 ${
+                  canGoNext ? 'hover:scale-110 hover:shadow-xl' : 'pointer-events-none opacity-0'
+                }`}
+                aria-label="Next recently viewed products"
+              >
+                <ChevronRight className="h-5 w-5" style={{ color: 'var(--nf-primary)' }} />
+              </button>
+            </>
+          )}
+          <div className="grid grid-cols-2 items-stretch gap-5 lg:grid-cols-4 lg:gap-6">
+            {pageProducts.map((product, i) => (
+              <div key={product.slug} className="h-full min-h-0">
+                <JustLandedProductCard
+                  product={product}
+                  globalIndex={1000 + currentPage * PER_PAGE + i}
+                  csvProducts={[]}
+                  reviewStats={reviewStats}
+                  layout="grid"
+                  addToCart
+                />
               </div>
-            </a>
-            )
-          })}
+            ))}
           </div>
-          
-          <button
-            onClick={handleNext}
-            className={`absolute right-2 top-1/2 -translate-y-1/2 z-30 bg-white rounded-full p-3 shadow-lg hover:shadow-xl transition-all duration-300 ${
-              canGoNext ? 'opacity-100 hover:scale-110 cursor-pointer' : 'opacity-0 pointer-events-none'
-            }`}
-            style={{backgroundColor: '#fff'}}
-            aria-label="Next"
-            disabled={!canGoNext}
-          >
-            <ChevronRight className="w-6 h-6" style={{color: 'var(--nf-primary)'}} />
-          </button>
         </div>
       </div>
     </section>
   )
 }
-

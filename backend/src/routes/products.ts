@@ -3,6 +3,7 @@ import { Request, Response } from 'express'
 import { Pool } from 'pg'
 import { handleGetAll, handleCreate, handleUpdate, sendError, sendSuccess, validateRequired } from '../utils/apiHelpers'
 import { parseProductDescriptionCSV } from '../utils/csv'
+import { applySavedProductEdits } from '../services/productCsvOverlay'
 import { isSocialCrawler } from '../utils/socialCrawler'
 import { getUploadsRoot } from '../config/uploadsRoot'
 import { deleteUploadedVideo, VIDEO_EXT_RE } from '../utils/videoOptimize'
@@ -706,7 +707,7 @@ export async function reorderProductImages(pool: Pool, req: Request, res: Respon
 }
 
 // Optimized CSV endpoint with correct path
-export async function getProductsCSV(res: Response) {
+export async function getProductsCSV(pool: Pool, res: Response) {
   try {
     const path = require('path')
     const fs = require('fs')
@@ -734,7 +735,8 @@ export async function getProductsCSV(res: Response) {
     console.log('  Parsed products:', rows.length)
     console.log('  First product:', rows[0]?.['Product Name'])
     
-    sendSuccess(res, rows)
+    // Saved admin edits (names, descriptions, GST %, …) win over the file's original text
+    sendSuccess(res, await applySavedProductEdits(pool, rows))
   } catch (err) {
     sendError(res, 500, 'Failed to read products CSV', err)
   }

@@ -670,7 +670,9 @@ export async function sendOrderConfirmationEmail(order: any, sendToAdmin = false
       razorpay: 'Online payment',
       'coins+razorpay': 'NEFOL Coins + online payment',
       cod: 'Cash on delivery',
-      coins: 'NEFOL Coins',
+      coins: 'NEFOL Coins (free of cost)',
+      coupon: 'Coupon (free of cost)',
+      'coupon+coins': 'Coupon + NEFOL Coins (free of cost)',
     }
     const pmLabel = paymentLabel[order.payment_method] || order.payment_method || 'Online payment'
 

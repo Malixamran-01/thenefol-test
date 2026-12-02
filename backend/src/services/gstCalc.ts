@@ -98,8 +98,32 @@ export function gstFromInclusive(gross: number, ratePct: number): { taxable: num
   return { taxable, gst: round2(g - taxable) }
 }
 
-export type GstLineInput = { unitPrice: number; quantity: number; rate: number }
-export type GstLine = GstLineInput & { gross: number; taxable: number; gst: number }
+/**
+ * `discount`: this line's share of an order-level discount (coupon, member discount, coins)
+ * that is shown on the invoice. Under GST section 15(3)(a) such a discount is not part of the
+ * taxable value, so GST is backed out of `gross - discount`.
+ */
+export type GstLineInput = { unitPrice: number; quantity: number; rate: number; discount?: number }
+export type GstLine = GstLineInput & { gross: number; discount: number; taxable: number; gst: number }
+
+/**
+ * Split an order-level discount across lines in proportion to their value, to the paisa.
+ * Never more than a line is worth; the last line with value takes the rounding remainder.
+ */
+export function apportionDiscount(grosses: number[], discount: number): number[] {
+  const values = grosses.map((g) => Math.max(0, round2(Number(g) || 0)))
+  const total = round2(values.reduce((a, b) => a + b, 0))
+  const d = Math.min(total, Math.max(0, round2(Number(discount) || 0)))
+  if (d <= 0 || total <= 0) return values.map(() => 0)
+  const lastIdx = values.reduce((last, v, i) => (v > 0 ? i : last), -1)
+  let given = 0
+  return values.map((v, i) => {
+    if (v <= 0) return 0
+    const share = i === lastIdx ? round2(d - given) : Math.min(v, round2((d * v) / total))
+    given = round2(given + share)
+    return Math.min(v, share)
+  })
+}
 export type GstSlab = { rate: number; taxable: number; gst: number }
 export type GstSummary = { lines: GstLine[]; gross: number; taxable: number; gst: number; slabs: GstSlab[] }
 
@@ -118,8 +142,9 @@ export function computeGst(lines: GstLineInput[]): GstSummary {
     const qty = Math.max(0, Number(l.quantity) || 0)
     const rate = parseGstRate(l.rate) ?? 0
     const lineGross = round2((Number(l.unitPrice) || 0) * qty)
-    const t = gstFromInclusive(lineGross, rate)
-    out.push({ unitPrice: Number(l.unitPrice) || 0, quantity: qty, rate, gross: lineGross, taxable: t.taxable, gst: t.gst })
+    const lineDiscount = Math.min(lineGross, Math.max(0, round2(Number(l.discount) || 0)))
+    const t = gstFromInclusive(round2(lineGross - lineDiscount), rate)
+    out.push({ unitPrice: Number(l.unitPrice) || 0, quantity: qty, rate, gross: lineGross, discount: lineDiscount, taxable: t.taxable, gst: t.gst })
     gross += lineGross
     taxable += t.taxable
     gst += t.gst

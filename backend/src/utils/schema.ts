@@ -2074,6 +2074,10 @@ export async function ensureSchema(pool: Pool) {
       IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'product_reviews' AND column_name = 'status') THEN
         ALTER TABLE product_reviews ADD COLUMN status text default 'approved';
       END IF;
+      -- Picked in Admin → Product Reviews for the homepage reviews carousel (approved 5★ only)
+      IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'product_reviews' AND column_name = 'show_on_homepage') THEN
+        ALTER TABLE product_reviews ADD COLUMN show_on_homepage boolean not null default false;
+      END IF;
       -- Migrate existing comment to review_text if review_text is empty
       UPDATE product_reviews SET review_text = comment WHERE (review_text IS NULL OR review_text = '') AND comment IS NOT NULL AND comment != '';
     END $$;
@@ -2883,6 +2887,24 @@ export async function ensureSchema(pool: Pool) {
     CREATE INDEX IF NOT EXISTS idx_order_cancellations_status ON order_cancellations(status);
     CREATE INDEX IF NOT EXISTS idx_order_cancellations_refund_status ON order_cancellations(refund_status);
     CREATE INDEX IF NOT EXISTS idx_order_cancellations_created_at ON order_cancellations(created_at DESC);
+  `)
+
+  // Refunds: Razorpay's error message when a refund fails, plus two states — 'manual' (cash was collected
+  // on delivery, staff pay it back by hand) and 'not_required' (nothing was paid)
+  await pool.query(`
+    ALTER TABLE order_cancellations ADD COLUMN IF NOT EXISTS refund_error text;
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+         WHERE conname = 'order_cancellations_refund_status_check'
+           AND pg_get_constraintdef(oid) LIKE '%not_required%'
+      ) THEN
+        ALTER TABLE order_cancellations DROP CONSTRAINT IF EXISTS order_cancellations_refund_status_check;
+        ALTER TABLE order_cancellations ADD CONSTRAINT order_cancellations_refund_status_check
+          CHECK (refund_status IN ('pending', 'processing', 'processed', 'failed', 'rejected', 'manual', 'not_required'));
+      END IF;
+    END $$;
   `)
   
   // Add cancellation and refund columns to orders table

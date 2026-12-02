@@ -19,6 +19,8 @@ export type ThemeToken = {
   default: string
   /** Until changed, this token takes the value of another token (e.g. the logo follows the accent colour). */
   follows?: string
+  /** When the `follows` colour turns out light, take this token instead (keeps a dark band dark under a white header). */
+  followsWhenLight?: string
 }
 
 export type ThemeGroup = {
@@ -108,6 +110,19 @@ export const THEME_GROUPS: ThemeGroup[] = [
       c('badge-bg', 'Best seller / tag badge', '#32648C'),
       c('badge-text', 'Badge text', '#FFFFFF'),
       c('rating-star', 'Rating stars', '#FBBF24'),
+    ],
+  },
+  {
+    id: 'contrast',
+    title: 'Contrast sections',
+    description: 'Dark bands that alternate with light sections on the homepage (New Arrivals).',
+    tokens: [
+      {
+        ...f('band-bg', 'Band background', 'header-bg', '#0E2730', 'Matches the header until changed (Headings & brand dark when the header is light)'),
+        followsWhenLight: 'heading',
+      },
+      c('band-text', 'Band text', '#FFFFFF'),
+      f('band-accent', 'Band accent', 'primary', '#4B97C9', 'Rules, card borders and buttons on the band; follows Primary accent until changed'),
     ],
   },
   {
@@ -230,9 +245,31 @@ export function resolveTheme(values: ThemeValues): Record<string, string> {
   const merged: Record<string, string> = { ...THEME_DEFAULTS, ...own }
   // Tokens are listed after the ones they follow, so one pass in order resolves chains (footer-logo → logo → primary)
   for (const token of ALL_THEME_TOKENS) {
-    if (token.follows && !(token.key in own)) merged[token.key] = merged[token.follows]
+    if (!token.follows || token.key in own) continue
+    merged[token.key] = merged[token.follows]
+    if (token.followsWhenLight && isLightColor(merged[token.key])) merged[token.key] = merged[token.followsWhenLight]
   }
   return merged
+}
+
+/** True for colours a dark band can't use (relative luminance above ~0.4). Unparseable values count as dark. */
+function isLightColor(value: string): boolean {
+  const v = value.trim().toLowerCase()
+  let rgb: number[] | null = null
+  const hex = v.match(/^#([0-9a-f]{3}|[0-9a-f]{6})(?:[0-9a-f]{2})?$/)
+  if (hex) {
+    const h = hex[1].length === 3 ? hex[1].split('').map((ch) => ch + ch).join('') : hex[1]
+    rgb = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16))
+  } else {
+    const fn = v.match(/^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/)
+    if (fn) rgb = fn.slice(1, 4).map(Number)
+  }
+  if (!rgb) return v === 'white'
+  const [r, g, b] = rgb.map((n) => {
+    const s = n / 255
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4
 }
 
 /** CSS custom-property map for a theme (defaults merged with overrides). */

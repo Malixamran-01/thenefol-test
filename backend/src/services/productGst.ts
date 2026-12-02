@@ -11,6 +11,7 @@
 import { Pool, PoolClient } from 'pg'
 import {
   DEFAULT_GST_RATE,
+  apportionDiscount,
   computeGst,
   effectiveGstRate,
   nextGstChange,
@@ -140,22 +141,25 @@ const parseMoney = (v: unknown): number => {
 export async function priceOrderGst(
   db: Queryable,
   rawItems: unknown,
-  at: Date = new Date()
+  at: Date = new Date(),
+  /** Coupon + member discount + coins, shown on the invoice; taken out of the taxable value */
+  orderDiscount = 0
 ): Promise<{ items: any[]; summary: GstSummary }> {
   const lines = normalizeOrderItems(rawItems)
   const productIds = await resolveLineProductIds(db, lines)
   const rates = await getProductGstRates(db, productIds.filter((n): n is number => n != null), at)
 
-  const inputs = lines.map((line, i) => {
+  const base = lines.map((line, i) => {
     const pid = productIds[i]
     const rate = (pid != null ? rates.get(pid)?.rate : undefined) ?? DEFAULT_GST_RATE
     return { unitPrice: parseMoney(line?.price ?? line?.unitPrice), quantity: lineQty(line), rate }
   })
-  const summary = computeGst(inputs)
+  const shares = apportionDiscount(base.map((l) => l.unitPrice * l.quantity), orderDiscount)
+  const summary = computeGst(base.map((l, i) => ({ ...l, discount: shares[i] })))
 
   const items = lines.map((line, i) => {
     const l = summary.lines[i]
-    const stamped: any = { ...line, gst_rate: l.rate, gst_amount: l.gst, taxable_value: l.taxable }
+    const stamped: any = { ...line, gst_rate: l.rate, gst_amount: l.gst, taxable_value: l.taxable, order_discount: l.discount }
     // Older readers (invoice fallbacks, website sales sync) look at csvProduct['GST %']
     if (line?.csvProduct && typeof line.csvProduct === 'object') {
       stamped.csvProduct = { ...line.csvProduct, 'GST %': String(l.rate) }

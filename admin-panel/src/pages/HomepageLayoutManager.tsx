@@ -6,6 +6,9 @@ import { configService } from '../services/config'
 import ImageCropper from '../components/ImageCropper'
 import VideoCropper from '../components/VideoCropper'
 import JustLandedOrderEditor from '../components/JustLandedOrderEditor'
+import ConcernPanelPhotosEditor from '../components/ConcernPanelPhotosEditor'
+import ScienceVideoEditor from '../components/ScienceVideoEditor'
+import QuoteBannersEditor from '../components/QuoteBannersEditor'
 import { MAX_ANNOUNCEMENTS, announcementContent, parseAnnouncements } from '../../../common/src/announcements'
 import {
   buildDefaultSlugOrder,
@@ -1701,6 +1704,24 @@ export default function HomepageLayoutManager() {
           onSave={saveJustLandedOrder}
           saving={justLandedSaving}
         />
+      </div>
+
+      {/* Shop by Concern — optional photo per concern panel */}
+      <div className="rounded-lg border border-stone-300 bg-gradient-to-br from-stone-50 to-slate-50 p-4 sm:p-5">
+        <h2 className="text-base font-semibold text-stone-900">Shop by Concern — panel photos</h2>
+        <ConcernPanelPhotosEditor apiBase={API_BASE} />
+      </div>
+
+      {/* Science of Botanicals — background video */}
+      <div className="rounded-lg border border-slate-300 bg-gradient-to-br from-slate-100 to-stone-50 p-4 sm:p-5">
+        <h2 className="text-base font-semibold text-slate-900">Science of Botanicals — background video</h2>
+        <ScienceVideoEditor apiBase={API_BASE} />
+      </div>
+
+      {/* Quote banners — above the footer on every page */}
+      <div className="rounded-lg border border-amber-200 bg-gradient-to-br from-amber-50 to-stone-50 p-4 sm:p-5">
+        <h2 className="text-base font-semibold text-amber-950">Quote banners — above the footer on every page</h2>
+        <QuoteBannersEditor apiBase={API_BASE} />
       </div>
 
       {/* Blueprint View */}

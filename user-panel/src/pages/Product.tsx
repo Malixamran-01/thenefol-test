@@ -10,10 +10,12 @@ import { api, productQuestionsAPI } from '../services/api'
 import { getHeaders } from '../utils/session'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import StickyAddToCart from '../components/StickyAddToCart'
+import BackToTop from '../components/BackToTop'
 import ShareProduct from '../components/ShareProduct'
 import ImageZoom from '../components/ImageZoom'
 import ProductVideo, { isVideoUrl } from '../components/ProductVideo'
 import VerifiedBadge from '../components/VerifiedBadge'
+import ReviewerAvatar from '../components/ReviewerAvatar'
 const RelatedProductsCarousel = lazy(() => import('../components/RelatedProductsCarousel'))
 const RecentlyViewed = lazy(() => import('../components/RecentlyViewed'))
 import { productReviews, getProductReviews, getProductRating, getProductReviewCount, hasVerifiedReviews } from '../utils/product_reviews'
@@ -23,11 +25,12 @@ import { calculatePurchaseCoins } from '../utils/points'
 import { safeElementScrollTo } from '../utils/safeScroll'
 import { getIngredientTiles, splitBenefitSegments, splitIngredientList, type IngredientTile } from '../constants/ingredientImageMap'
 import PopularQuestions from '../components/PopularQuestions'
+import KeyIngredientsTable from '../components/KeyIngredientsTable'
 
 /**
  * Key ingredients from the product CSV (or the product's saved details). `names` and
  * `benefits` are the full lists, shown as text in the Description section. `tiles` holds only
- * the hard-coded ingredients (those with an image), which get picture tiles on the page.
+ * the hard-coded ingredients (those with an ingredient page), shown in the Key Ingredients table.
  */
 function getKeyIngredients(csvProduct: any, product: any): { names: string[]; benefits: string[]; tiles: IngredientTile[] } {
   let details: any = product?.details
@@ -37,12 +40,6 @@ function getKeyIngredients(csvProduct: any, product: any): { names: string[]; be
   const names = splitIngredientList(csvProduct?.['Key Ingredients'] || details?.keyIngredients)
   const benefitsText = String(csvProduct?.['Ingredient Benefits'] || details?.ingredientBenefits || '')
   return { names, benefits: splitBenefitSegments(benefitsText), tiles: getIngredientTiles(names, benefitsText) }
-}
-
-/** Hide an ingredient tile whose image fails to load instead of showing a text placeholder. */
-const hideIngredientTile = (e: React.SyntheticEvent<HTMLImageElement>) => {
-  const tile = e.currentTarget.closest('[data-ingredient-tile]') as HTMLElement | null
-  if (tile) tile.style.display = 'none'
 }
 
 // CSV data cache - shared across all product page instances
@@ -714,7 +711,8 @@ export default function ProductPage() {
       comment: review.review_text || review.comment || '',
       title: review.title || '',
       isVerified: review.is_verified || false,
-      isFeatured: review.is_featured || false
+      isFeatured: review.is_featured || false,
+      avatar: review.customer_avatar || null
     }))
     
     // Combine both database reviews and static reviews
@@ -1991,64 +1989,11 @@ export default function ProductPage() {
             </div>
           </div>
 
-          {/* Key Ingredients Section with Images - Prominent Display */}
-          {(() => {
-            // Only ingredients with a hard-coded image get a tile; the rest stay in the Description text
-            const ingredients = getKeyIngredients(csvProduct, product).tiles
-            if (ingredients.length === 0) return null
-
-            const base = getApiBase().replace('/api', '')
-            const toAbs = (u: string) => {
-              if (!u) return ''
-              if (u.startsWith('http://') || u.startsWith('https://')) return u
-              const path = u.startsWith('/') ? u : `/${u}`
-              return `${base}${path}`
-            }
-
-            return (
-              <section className="py-6 sm:py-8 md:py-12 lg:py-16 bg-white w-full overflow-x-visible border-t border-gray-200 mt-8">
-                <div className="mx-auto max-w-7xl px-3 sm:px-4 md:px-6 lg:px-8 w-full">
-                  <div className="text-center mb-4 sm:mb-6 md:mb-8 lg:mb-12">
-                    <h2 className="text-lg sm:text-xl md:text-2xl lg:text-3xl font-bold text-gray-900 mb-2 sm:mb-3 md:mb-4 px-1">KEY INGREDIENTS</h2>
-                    <p className="text-xs sm:text-sm md:text-base lg:text-lg text-gray-600 max-w-3xl mx-auto px-2">Our carefully curated ingredients work together to provide effective, natural skincare solutions that deliver real results for all skin types.</p>
-                  </div>
-                  
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2 sm:gap-3 md:gap-4 lg:gap-6 xl:gap-8 w-full">
-                    {ingredients.map(({ name: ingredient, benefit, image }, index) => {
-                      return (
-                        <div
-                          key={`ingredient-img-${index}`}
-                          data-ingredient-tile
-                          className="flex flex-col items-center text-center space-y-1 sm:space-y-2 md:space-y-3 group cursor-pointer w-full"
-                          onClick={() => {
-                            window.location.hash = '#/user/ingredients'
-                          }}
-                        >
-                          <div className="relative w-full aspect-square rounded-md sm:rounded-lg overflow-hidden bg-gray-50 border border-gray-200 sm:border-2 group-hover:border-blue-400 transition-all duration-300 shadow-sm group-hover:shadow-md">
-                            <img
-                              src={toAbs(image)}
-                              alt={ingredient}
-                              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-110"
-                              loading="lazy"
-                              decoding="async"
-                              onError={hideIngredientTile}
-                            />
-                          </div>
-                          <div className="space-y-0.5 sm:space-y-1 w-full px-0.5 sm:px-1">
-                            <h3 className="text-[10px] sm:text-xs md:text-sm lg:text-base font-semibold text-gray-900 break-words leading-tight">{ingredient}</h3>
-                            {benefit && (
-                              <p className="text-[9px] sm:text-xs md:text-sm text-gray-600 line-clamp-2 break-words leading-tight">{benefit}</p>
-                            )}
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                </div>
-              </section>
-            )
-          })()}
-
+          {/* Key Ingredients: table of ingredients and their benefits, each linking to its ingredient page */}
+          <KeyIngredientsTable
+            ingredients={getKeyIngredients(csvProduct, product).tiles}
+            resolveImage={(u) => (/^https?:\/\//i.test(u) ? u : `${getApiBase().replace('/api', '')}${u.startsWith('/') ? u : `/${u}`}`)}
+          />
 
           {/* Popular Questions from Ask Community */}
           {product?.id && <PopularQuestions productId={product.id} />}
@@ -2098,59 +2043,6 @@ export default function ProductPage() {
               })()}
             </section>
           )}
-
-          {/* Mid-Page Ingredients Section */}
-          {csvProduct?.['Key Ingredients'] && (() => {
-            const apiBase = getApiBase()
-            const toAbs = (u?: string | null) => {
-              if (!u || typeof u !== 'string') return ''
-              if (/^https?:\/\//i.test(u)) return u
-              const base = apiBase.replace(/\/$/, '')
-              const path = u.startsWith('/') ? u : `/${u}`
-              return `${base}${path}`
-            }
-
-            // Only ingredients with a hard-coded image get a tile; the rest stay in the Description text
-            const ingredients = getKeyIngredients(csvProduct, product).tiles
-            if (ingredients.length === 0) return null
-
-            return (
-              <section className="py-6 sm:py-8 md:py-12 lg:py-16 bg-gray-50 w-full overflow-x-visible">
-                <div className="mx-auto max-w-7xl px-3 sm:px-4 md:px-6 lg:px-8 w-full">
-                  <h2 className="text-lg sm:text-xl md:text-2xl lg:text-3xl font-bold text-gray-900 text-center mb-4 sm:mb-6 md:mb-8 lg:mb-12 px-2">INGREDIENTS</h2>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 sm:gap-4 md:gap-6 w-full">
-                    {ingredients.map(({ name: ingredient, benefit, image }, index) => {
-                      return (
-                        <div key={`ingredient-${index}-${ingredient.substring(0, 10)}`} data-ingredient-tile className="text-center w-full">
-                          <div className="w-16 sm:w-20 md:w-24 lg:w-28 mx-auto mb-2 sm:mb-3 md:mb-4 bg-white rounded-full shadow-md overflow-hidden relative" style={{ aspectRatio: '1 / 1', borderRadius: '50%', flexShrink: 0 }}>
-                            <img
-                              src={toAbs(image)}
-                              alt={ingredient}
-                              className="absolute inset-0 object-cover rounded-full"
-                              style={{
-                                width: '100%',
-                                height: '100%',
-                                objectFit: 'cover',
-                                objectPosition: 'center',
-                                borderRadius: '50%'
-                              }}
-                              loading="lazy"
-                              decoding="async"
-                              onError={hideIngredientTile}
-                            />
-                          </div>
-                          <h3 className="font-semibold text-gray-900 text-[10px] sm:text-xs md:text-sm lg:text-base px-1 sm:px-2 break-words mb-0.5 sm:mb-1 leading-tight">{ingredient.trim()}</h3>
-                          {benefit && (
-                            <p className="text-[9px] sm:text-xs text-gray-600 px-1 sm:px-2 break-words leading-tight">{benefit}</p>
-                          )}
-                        </div>
-                      )
-                    })}
-                  </div>
-                </div>
-              </section>
-            )
-          })()}
 
           {/* Plant-Based Skincare Banner */}
           <section className="py-16 bg-white">
@@ -2287,11 +2179,6 @@ export default function ProductPage() {
             </>
           )}
 
-          {/* Recently Viewed Products */}
-          <Suspense fallback={<div className="h-64 flex items-center justify-center">Loading recently viewed...</div>}>
-            <RecentlyViewed limit={8} />
-          </Suspense>
-
           {/* Customer Reviews Section (rating links on cards open #/user/product/<slug>?section=reviews) */}
           <section id="reviews" className="border-t border-gray-200 pt-12 mb-16" style={{ scrollMarginTop: '80px' }}>
             <h2 className="text-2xl font-bold text-gray-900 text-center mb-8">Customer Reviews</h2>
@@ -2346,11 +2233,11 @@ export default function ProductPage() {
                 <div key={`review-${review.id || 'no-id'}-${index}`} className={`p-4 border rounded-lg ${review.isFeatured ? 'border-yellow-300 bg-yellow-50' : 'border-gray-200'}`}>
                         <div className="flex items-center justify-between mb-2">
                           <div className="flex items-center space-x-2">
-                      <div className="h-8 w-8 rounded-full bg-gray-200 flex items-center justify-center">
-                        <span className="text-sm font-semibold text-gray-600">
-                                {review.name.charAt(0).toUpperCase()}
-                              </span>
-          </div>
+                      <ReviewerAvatar
+                        name={review.name || '?'}
+                        src={review.avatar}
+                        className="h-10 w-10 bg-gray-200 text-sm font-semibold text-gray-600"
+                      />
           <div>
                         <div className="flex items-center gap-2">
                           <h4 className="font-semibold text-gray-900">{review.name}</h4>
@@ -2393,8 +2280,15 @@ export default function ProductPage() {
             )}
           </section>
 
+          {/* Recently Viewed Products: after the reviews, so the page ends on products rather than a review list */}
+          <Suspense fallback={<div className="h-64 flex items-center justify-center">Loading recently viewed...</div>}>
+            <RecentlyViewed limit={8} excludeSlug={product.slug} className="border-t border-gray-200" />
+          </Suspense>
         </div>
       </main>
+
+      {/* Back to top: appears once the page has been scrolled well down (deep into reviews) */}
+      <BackToTop />
 
       {/* Sticky Add to Cart */}
       {product && (

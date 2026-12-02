@@ -2,9 +2,9 @@
 import { Request, Response } from 'express'
 import { Pool } from 'pg'
 import { sendError, sendSuccess, validateRequired } from '../utils/apiHelpers'
-import { getRazorpay } from '../config/razorpay'
 import { WhatsAppService } from '../services/whatsappService'
 import { flagCollabTasksForReturnedOrder } from './collabTasks'
+import { refundCancellation, describeRefund } from '../services/cancellationRefund'
 
 // Request cancellation
 export async function requestCancellation(pool: Pool, req: Request, res: Response) {
@@ -125,13 +125,15 @@ export async function getUserCancellations(pool: Pool, req: Request, res: Respon
 export async function getCancellationDetails(pool: Pool, req: Request, res: Response) {
   try {
     const { id } = req.params
+    if (!/^\d+$/.test(String(id))) return sendError(res, 404, 'Cancellation not found')
 
+    // Customers may only read their own cancellations (the row includes the full order)
     const { rows } = await pool.query(
       `SELECT oc.*, o.*, o.id as order_db_id
       FROM order_cancellations oc
       JOIN orders o ON oc.order_id = o.id
-      WHERE oc.id = $1`,
-      [id]
+      WHERE oc.id = $1 AND oc.user_id = $2`,
+      [id, req.userId]
     )
 
     if (rows.length === 0) {
@@ -151,7 +153,9 @@ export async function getAllCancellations(pool: Pool, req: Request, res: Respons
     const { status, refund_status } = req.query
 
     let query = `
-      SELECT oc.*, o.customer_name, o.customer_email, o.status as order_status, 
+      SELECT oc.*, o.customer_name, o.customer_email, o.status as order_status,
+             o.total as order_total, o.payment_method, o.payment_status,
+             (o.razorpay_payment_id IS NOT NULL) as paid_online,
              u.name as user_name, u.email as user_email,
              s.name as processed_by_name
       FROM order_cancellations oc
@@ -242,94 +246,17 @@ export async function approveCancellation(pool: Pool, req: Request, res: Respons
       console.error('Inventory restock after cancellation approval failed:', restockErr)
     }
 
-    // Initialize refund if payment was made via Razorpay
-    if (cancellation.razorpay_payment_id && cancellation.payment_method !== 'cod') {
-      try {
-        const refund = await getRazorpay().payments.refund(cancellation.razorpay_payment_id, {
-          amount: Math.round(parseFloat(cancellation.refund_amount) * 100), // Convert to paise
-          notes: {
-            cancellation_id: id.toString(),
-            order_number: cancellation.order_number,
-            reason: cancellation.cancellation_reason
-          }
-        })
-
-        // Update cancellation with refund details
-        await pool.query(
-          `UPDATE order_cancellations 
-          SET refund_status = 'processing', razorpay_refund_id = $1, refund_id = $2
-          WHERE id = $3`,
-          [refund.id, refund.id, id]
-        )
-        
-        // Send WhatsApp refund notification (async, don't wait)
-        try {
-          const userResult = await pool.query(
-            'SELECT name, phone FROM users WHERE id = (SELECT user_id FROM order_cancellations WHERE id = $1) OR email = $2',
-            [id, cancellation.customer_email || '']
-          )
-          
-          if (userResult.rows.length > 0 && userResult.rows[0].phone) {
-            const whatsappService = new WhatsAppService(pool)
-            whatsappService.sendRefundWhatsApp(
-              { name: userResult.rows[0].name || 'Customer', phone: userResult.rows[0].phone },
-              cancellation.order_number,
-              parseFloat(cancellation.refund_amount)
-            ).catch(err => {
-              console.error('Failed to send WhatsApp refund notification:', err)
-            })
-          }
-        } catch (waErr: any) {
-          console.error('Error sending WhatsApp refund notification:', waErr)
-        }
-
-        sendSuccess(res, {
-          cancellation_id: id,
-          refund_id: refund.id,
-          message: 'Cancellation approved and refund initiated'
-        })
-      } catch (refundErr: any) {
-        console.error('Error initiating refund:', refundErr)
-        // Update refund status to failed
-        await pool.query(
-          `UPDATE order_cancellations SET refund_status = 'failed' WHERE id = $1`,
-          [id]
-        )
-        sendError(res, 500, 'Cancellation approved but refund initiation failed', refundErr)
-      }
-    } else {
-      // For COD or other payment methods, mark refund as processed
-      await pool.query(
-        `UPDATE order_cancellations SET refund_status = 'processed' WHERE id = $1`,
-        [id]
-      )
-      
-      // Send WhatsApp refund notification for COD (async, don't wait)
-      try {
-        const userResult = await pool.query(
-          'SELECT name, phone FROM users WHERE id = (SELECT user_id FROM order_cancellations WHERE id = $1) OR email = $2',
-          [id, cancellation.customer_email || '']
-        )
-        
-        if (userResult.rows.length > 0 && userResult.rows[0].phone) {
-          const whatsappService = new WhatsAppService(pool)
-          whatsappService.sendRefundWhatsApp(
-            { name: userResult.rows[0].name || 'Customer', phone: userResult.rows[0].phone },
-            cancellation.order_number,
-            parseFloat(cancellation.refund_amount)
-          ).catch(err => {
-            console.error('Failed to send WhatsApp refund notification:', err)
-          })
-        }
-      } catch (waErr: any) {
-        console.error('Error sending WhatsApp refund notification:', waErr)
-      }
-
-      sendSuccess(res, {
-        cancellation_id: id,
-        message: 'Cancellation approved. Refund will be processed manually for COD orders.'
-      })
+    // Refund: Razorpay for online payments, flagged for a manual payout when cash was collected
+    const outcome = await refundCancellation(pool, Number(id))
+    if (outcome.status === 'processing' || outcome.status === 'processed') {
+      notifyRefundWhatsApp(pool, Number(id)).catch((err) => console.error('Failed to send WhatsApp refund notification:', err))
     }
+    const message = `Cancellation approved. ${describeRefund(outcome)}`
+    if (outcome.status === 'failed') {
+      // The cancellation stands; the refund can be retried from Admin → Cancellations & refunds
+      return sendError(res, 502, message)
+    }
+    sendSuccess(res, { cancellation_id: id, refund: outcome, message })
   } catch (err: any) {
     console.error('Error approving cancellation:', err)
     sendError(res, 500, 'Failed to approve cancellation', err)
@@ -760,38 +687,10 @@ export async function cancelOrderImmediate(pool: Pool, req: Request, res: Respon
       // Don't fail cancellation if cashback reversal fails
     }
 
-    // Process refund if payment was made via Razorpay
-    if (order.razorpay_payment_id && order.payment_method !== 'cod') {
-      try {
-        const refund = await getRazorpay().payments.refund(order.razorpay_payment_id, {
-          amount: Math.round(refundAmount * 100), // Convert to paise
-          notes: {
-            cancellation_id: cancellationRows[0].id.toString(),
-            order_number: order_number,
-            reason: reason
-          }
-        })
-
-        // Update cancellation with refund details
-        await pool.query(
-          `UPDATE order_cancellations 
-          SET refund_status = 'processing', razorpay_refund_id = $1, refund_id = $2
-          WHERE id = $3`,
-          [refund.id, refund.id, cancellationRows[0].id]
-        )
-      } catch (refundErr: any) {
-        console.error('Error initiating refund:', refundErr)
-        await pool.query(
-          `UPDATE order_cancellations SET refund_status = 'failed' WHERE id = $1`,
-          [cancellationRows[0].id]
-        )
-      }
-    } else {
-      // For COD or other payment methods, mark refund as processed
-      await pool.query(
-        `UPDATE order_cancellations SET refund_status = 'processed' WHERE id = $1`,
-        [cancellationRows[0].id]
-      )
+    // Refund: Razorpay for online payments; nothing to refund when nothing was paid yet
+    const refundOutcome = await refundCancellation(pool, Number(cancellationRows[0].id))
+    if (refundOutcome.status === 'failed') {
+      console.error(`Refund for cancelled order ${order_number} failed: ${refundOutcome.error}`)
     }
 
     // Notify admin
@@ -856,6 +755,73 @@ export async function cancelOrderImmediate(pool: Pool, req: Request, res: Respon
   } catch (err: any) {
     console.error('Error cancelling order:', err)
     sendError(res, 500, 'Failed to cancel order', err)
+  }
+}
+
+/** WhatsApp "refund started" message to the customer, when they have an account with a phone number */
+async function notifyRefundWhatsApp(pool: Pool, cancellationId: number) {
+  const { rows } = await pool.query(
+    `SELECT oc.order_number, oc.refund_amount, u.name, u.phone
+       FROM order_cancellations oc
+       JOIN orders o ON o.id = oc.order_id
+       LEFT JOIN users u ON u.id = oc.user_id OR (oc.user_id IS NULL AND lower(u.email) = lower(o.customer_email))
+      WHERE oc.id = $1 AND u.phone IS NOT NULL
+      LIMIT 1`,
+    [cancellationId]
+  )
+  if (!rows.length) return
+  const r = rows[0]
+  await new WhatsAppService(pool).sendRefundWhatsApp(
+    { name: r.name || 'Customer', phone: r.phone },
+    r.order_number,
+    parseFloat(r.refund_amount)
+  )
+}
+
+// Admin: start (or retry) the refund of an approved cancellation
+export async function retryCancellationRefund(pool: Pool, req: Request, res: Response) {
+  try {
+    const id = Number(req.params.id)
+    const { rows } = await pool.query('SELECT status FROM order_cancellations WHERE id = $1', [id])
+    if (!rows.length) return sendError(res, 404, 'Cancellation not found')
+    if (rows[0].status !== 'approved') {
+      return sendError(res, 400, 'Only approved cancellations can be refunded. Approve the request first.')
+    }
+    const outcome = await refundCancellation(pool, id)
+    if (outcome.status === 'processing' || outcome.status === 'processed') {
+      notifyRefundWhatsApp(pool, id).catch((err) => console.error('Failed to send WhatsApp refund notification:', err))
+    }
+    if (outcome.status === 'failed') return sendError(res, 502, describeRefund(outcome))
+    sendSuccess(res, { cancellation_id: id, refund: outcome, message: describeRefund(outcome) })
+  } catch (err: any) {
+    console.error('Error retrying refund:', err)
+    sendError(res, 500, 'Failed to start the refund', err)
+  }
+}
+
+// Admin: record a refund paid outside Razorpay (cash on delivery paid back by bank transfer / UPI)
+export async function markCancellationRefunded(pool: Pool, req: Request, res: Response) {
+  try {
+    const id = Number(req.params.id)
+    const reference = String(req.body?.reference || '').trim().slice(0, 200)
+    if (!reference) return sendError(res, 400, 'Add the transfer reference (UTR / UPI ID) so the refund can be traced')
+    const { rows } = await pool.query(
+      `UPDATE order_cancellations
+          SET refund_status = 'processed', refund_method = 'manual', refund_id = $2, refund_error = NULL,
+              admin_notes = concat_ws(E'\\n', NULLIF(admin_notes, ''), $3::text), updated_at = now()
+        WHERE id = $1 AND status = 'approved' AND refund_status IN ('manual', 'failed', 'pending')
+          AND razorpay_refund_id IS NULL
+        RETURNING id`,
+      [id, reference, `Refunded by hand, reference ${reference}`]
+    )
+    if (!rows.length) {
+      return sendError(res, 400, 'This cancellation is not waiting for a manual refund')
+    }
+    notifyRefundWhatsApp(pool, id).catch((err) => console.error('Failed to send WhatsApp refund notification:', err))
+    sendSuccess(res, { cancellation_id: id, message: 'Marked as refunded' })
+  } catch (err: any) {
+    console.error('Error marking refund:', err)
+    sendError(res, 500, 'Failed to mark the refund', err)
   }
 }
 

@@ -16,7 +16,7 @@ export function createRoutes(pool: Pool) {
   router.put('/api/products/:id', (req, res) => productRoutes.updateProduct(pool, req, res))
   
   // CSV endpoints
-  router.get('/api/products-csv', (req, res) => productRoutes.getProductsCSV(res))
+  router.get('/api/products-csv', (req, res) => productRoutes.getProductsCSV(pool, res))
   
   // ==================== CART API ====================
   router.get('/api/cart', authenticateToken, (req, res) => cartRoutes.getCart(pool, req, res))

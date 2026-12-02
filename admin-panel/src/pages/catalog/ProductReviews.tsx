@@ -4,7 +4,7 @@ import { socketService } from '../../services/socket'
 import { getApiBaseUrl } from '../../utils/apiUrl'
 
 type ReviewStatus = 'pending' | 'approved' | 'rejected'
-type TabKey = ReviewStatus | 'all' | 'unlinked'
+type TabKey = ReviewStatus | 'all' | 'unlinked' | 'homepage'
 
 type Review = {
   id: number
@@ -19,6 +19,8 @@ type Review = {
   images: string[] | null
   is_verified: boolean
   is_featured: boolean
+  /** Picked for the homepage reviews carousel (approved 5★ only) */
+  show_on_homepage?: boolean
   status: ReviewStatus
   created_at: string
   product_title: string | null
@@ -51,6 +53,7 @@ const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'approved', label: 'Approved' },
   { key: 'rejected', label: 'Rejected' },
   { key: 'all', label: 'All' },
+  { key: 'homepage', label: 'On homepage' },
   { key: 'unlinked', label: 'Unlinked' },
 ]
 
@@ -78,7 +81,7 @@ export default function ProductReviews() {
   const [tab, setTab] = useState<TabKey>('pending')
   const [query, setQuery] = useState('')
   const [reviews, setReviews] = useState<Review[]>([])
-  const [counts, setCounts] = useState<Record<ReviewStatus | 'unlinked', number>>({ pending: 0, approved: 0, rejected: 0, unlinked: 0 })
+  const [counts, setCounts] = useState<Record<ReviewStatus | 'unlinked' | 'homepage', number>>({ pending: 0, approved: 0, rejected: 0, unlinked: 0, homepage: 0 })
   const [groups, setGroups] = useState<UnlinkedGroup[]>([])
   const [products, setProducts] = useState<ProductOption[]>([])
   const [loading, setLoading] = useState(false)
@@ -159,7 +162,7 @@ export default function ProductReviews() {
     return () => { if (unsubscribe) unsubscribe() }
   }, [load])
 
-  const update = async (review: Review, patch: { status?: ReviewStatus; is_featured?: boolean }) => {
+  const update = async (review: Review, patch: { status?: ReviewStatus; is_featured?: boolean; show_on_homepage?: boolean }) => {
     setBusyId(review.id)
     try {
       const res = await fetch(`${apiBase}/admin/product-reviews/${review.id}`, {
@@ -167,9 +170,15 @@ export default function ProductReviews() {
         headers,
         body: JSON.stringify(patch),
       })
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new Error(body?.error || `HTTP ${res.status}`)
+      }
       if (patch.status) {
         notify('success', patch.status === 'approved' ? 'Review approved — now live on the product page' : `Review ${patch.status}`)
+      }
+      if (patch.show_on_homepage !== undefined) {
+        notify('success', patch.show_on_homepage ? 'Added to the homepage reviews carousel' : 'Removed from the homepage')
       }
       await load()
     } catch (err) {
@@ -206,6 +215,7 @@ export default function ProductReviews() {
           </h1>
           <p className="text-sm font-light tracking-wide" style={{ color: 'var(--text-muted)', letterSpacing: '0.05em' }}>
             New customer reviews wait here until you approve them. Only approved reviews appear on the storefront.
+            Approved 5-star reviews can be picked with &ldquo;Show on homepage&rdquo; for the homepage reviews carousel.
             Reviews of a deleted product are kept on the Unlinked tab and come back automatically when a product with the same SKU or slug is uploaded.
           </p>
         </div>
@@ -266,7 +276,11 @@ export default function ProductReviews() {
         <div className="metric-card text-sm text-gray-500">Loading reviews…</div>
       ) : reviews.length === 0 ? (
         <div className="metric-card text-sm text-gray-500">
-          {tab === 'pending' ? 'No reviews waiting for approval.' : 'No reviews found.'}
+          {tab === 'pending'
+            ? 'No reviews waiting for approval.'
+            : tab === 'homepage'
+              ? 'No reviews picked yet. Open Approved and use “Show on homepage” on 5-star reviews. Until then the homepage shows the latest approved 5-star reviews.'
+              : 'No reviews found.'}
         </div>
       ) : (
         <div className="space-y-4">
@@ -282,6 +296,11 @@ export default function ProductReviews() {
                   <div className="min-w-0">
                     <div className="truncate text-sm font-medium text-gray-900" title={r.product_title || ''}>{r.product_title || `Product #${r.product_id}`}</div>
                     <span className={`mt-1 inline-block rounded border px-2 py-0.5 text-xs capitalize ${STATUS_STYLES[r.status]}`}>{r.status}</span>
+                    {r.show_on_homepage && (
+                      <span className="mt-1 ml-1 inline-block rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs text-amber-800" title={r.status === 'approved' && r.rating === 5 ? 'Shown in the homepage reviews carousel' : 'Picked for the homepage, but hidden until it is approved again'}>
+                        On homepage
+                      </span>
+                    )}
                     {r.product_id == null && (
                       <button onClick={() => setTab('unlinked')} className="mt-1 ml-1 inline-block rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs text-amber-800 hover:bg-amber-100" title="The product was deleted. Open the Unlinked tab to move this review.">
                         Unlinked
@@ -331,6 +350,17 @@ export default function ProductReviews() {
                   {r.status === 'approved' && (
                     <button disabled={busyId === r.id} onClick={() => update(r, { is_featured: !r.is_featured })} className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50">
                       {r.is_featured ? 'Unpin' : 'Pin to top'}
+                    </button>
+                  )}
+                  {/* Homepage carousel: approved 5★ reviews only (a picked review can always be removed) */}
+                  {(r.show_on_homepage || (r.status === 'approved' && r.rating === 5)) && (
+                    <button
+                      disabled={busyId === r.id}
+                      onClick={() => update(r, { show_on_homepage: !r.show_on_homepage })}
+                      className={`rounded-lg border px-3 py-1.5 text-sm disabled:opacity-50 ${r.show_on_homepage ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100' : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50'}`}
+                      title={r.show_on_homepage ? 'Remove from the homepage reviews carousel' : 'Show in the homepage reviews carousel'}
+                    >
+                      {r.show_on_homepage ? 'Remove from homepage' : 'Show on homepage'}
                     </button>
                   )}
                   <button disabled={busyId === r.id} onClick={() => remove(r)} className="rounded-lg px-3 py-1.5 text-sm text-red-600 hover:bg-red-50 disabled:opacity-50">

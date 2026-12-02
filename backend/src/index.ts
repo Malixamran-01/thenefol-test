@@ -27,6 +27,7 @@ import {
 import { createAdminGuard } from './middleware/adminGuard'
 import { orderPriceCheckMode, validateOrderItemPrices } from './services/orderPricing'
 import { applyDueGstSchedules, priceOrderGst } from './services/productGst'
+import { freeOrderPaymentMethod } from './services/freeOrder'
 import * as gstScheduleRoutes from './routes/gstSchedules'
 import { normalizeOrderItems, deductStockForOrder } from './services/inventoryBatchService'
 import { createUserActivityTables } from './utils/userActivitySchema'
@@ -2315,7 +2316,6 @@ app.get('/api/testimonials', async (req, res) => {
       SELECT DISTINCT ON (pr.customer_email)
         pr.id,
         pr.customer_name,
-        pr.customer_email,
         pr.rating,
         pr.review_text,
         pr.comment,
@@ -2352,30 +2352,66 @@ app.get('/api/product-reviews/product/:productId', async (req, res) => {
       return sendError(res, 400, 'Invalid product ID')
     }
     
+    // customer_avatar: the reviewer's profile photo when the review email belongs to an account that set one.
+    // Public endpoint: the reviewer's email is used for that lookup only and never returned.
     const { rows } = await pool.query(`
-      SELECT 
-        id,
-        product_id,
-        customer_name,
-        customer_email,
-        rating,
-        title,
-        review_text,
-        comment,
-        images,
-        is_verified,
-        is_featured,
-        created_at,
-        updated_at
-      FROM product_reviews 
-      WHERE product_id = $1 AND is_approved = true AND (status = 'approved' OR status IS NULL)
-      ORDER BY 
-        is_featured DESC,
-        created_at DESC
+      SELECT
+        pr.id,
+        pr.product_id,
+        pr.customer_name,
+        pr.rating,
+        pr.title,
+        pr.review_text,
+        pr.comment,
+        pr.images,
+        pr.is_verified,
+        pr.is_featured,
+        pr.created_at,
+        pr.updated_at,
+        u.profile_photo AS customer_avatar
+      FROM product_reviews pr
+      LEFT JOIN LATERAL (
+        SELECT NULLIF(btrim(profile_photo), '') AS profile_photo
+        FROM users WHERE lower(email) = lower(pr.customer_email)
+        LIMIT 1
+      ) u ON true
+      WHERE pr.product_id = $1 AND pr.is_approved = true AND (pr.status = 'approved' OR pr.status IS NULL)
+      ORDER BY
+        pr.is_featured DESC,
+        pr.created_at DESC
     `, [productIdNum])
     sendSuccess(res, rows)
   } catch (err) {
     sendError(res, 500, 'Failed to fetch product reviews', err)
+  }
+})
+
+// Homepage reviews carousel: approved 5★ reviews picked in Admin → Product Reviews ("Show on homepage").
+// Until any are picked, falls back to the latest approved 5★ reviews with text so the section is never empty.
+app.get('/api/product-reviews/homepage', async (_req, res) => {
+  try {
+    const base = `
+      SELECT pr.id, pr.customer_name, pr.rating, pr.title,
+             COALESCE(NULLIF(btrim(pr.review_text), ''), NULLIF(btrim(pr.comment), '')) AS review_text,
+             pr.is_verified, pr.created_at,
+             p.title AS product_title, p.slug AS product_slug, p.list_image AS product_image,
+             u.profile_photo AS customer_avatar
+      FROM product_reviews pr
+      JOIN products p ON p.id = pr.product_id
+      LEFT JOIN LATERAL (
+        SELECT NULLIF(btrim(profile_photo), '') AS profile_photo
+        FROM users WHERE lower(email) = lower(pr.customer_email)
+        LIMIT 1
+      ) u ON true
+      WHERE pr.rating = 5
+        AND pr.is_approved = true AND (pr.status = 'approved' OR pr.status IS NULL)
+        AND COALESCE(NULLIF(btrim(pr.review_text), ''), NULLIF(btrim(pr.comment), '')) IS NOT NULL`
+    const picked = await pool.query(`${base} AND pr.show_on_homepage = true ORDER BY pr.updated_at DESC LIMIT 12`)
+    if (picked.rows.length > 0) return sendSuccess(res, { curated: true, reviews: picked.rows })
+    const latest = await pool.query(`${base} ORDER BY pr.created_at DESC LIMIT 8`)
+    sendSuccess(res, { curated: false, reviews: latest.rows })
+  } catch (err) {
+    sendError(res, 500, 'Failed to fetch homepage reviews', err)
   }
 })
 
@@ -2579,6 +2615,9 @@ app.get('/api/admin/product-reviews', authenticateAndAttach as any, requireAnyPe
     } else if (status === 'unlinked') {
       // Reviews whose product was deleted (kept so they can be relinked)
       where.push('pr.product_id IS NULL')
+    } else if (status === 'homepage') {
+      // Picked for the homepage reviews carousel
+      where.push('pr.show_on_homepage = true')
     }
     if (q) {
       params.push(`%${q}%`)
@@ -2590,6 +2629,7 @@ app.get('/api/admin/product-reviews', authenticateAndAttach as any, requireAnyPe
       pool.query(
         `SELECT pr.id, pr.product_id, pr.order_id, pr.customer_name, pr.customer_email, pr.rating, pr.title,
                 COALESCE(NULLIF(pr.review_text, ''), pr.comment) AS review_text, pr.images, pr.is_verified, pr.is_featured,
+                pr.show_on_homepage,
                 COALESCE(pr.status, CASE WHEN pr.is_approved THEN 'approved' ELSE 'pending' END) AS status,
                 pr.created_at, COALESCE(p.title, pr.product_title) AS product_title, COALESCE(p.slug, pr.product_slug) AS product_slug,
                 p.list_image AS product_image, pr.product_sku, pr.unlinked_at
@@ -2602,14 +2642,16 @@ app.get('/api/admin/product-reviews', authenticateAndAttach as any, requireAnyPe
       ),
       pool.query(
         `SELECT COALESCE(status, CASE WHEN is_approved THEN 'approved' ELSE 'pending' END) AS status, COUNT(*)::int AS count,
-                COUNT(*) FILTER (WHERE product_id IS NULL)::int AS unlinked
+                COUNT(*) FILTER (WHERE product_id IS NULL)::int AS unlinked,
+                COUNT(*) FILTER (WHERE show_on_homepage)::int AS homepage
          FROM product_reviews GROUP BY 1`
       ),
     ])
-    const countMap: Record<string, number> = { pending: 0, approved: 0, rejected: 0, unlinked: 0 }
+    const countMap: Record<string, number> = { pending: 0, approved: 0, rejected: 0, unlinked: 0, homepage: 0 }
     counts.rows.forEach((r: any) => {
       countMap[r.status] = r.count
       countMap.unlinked += r.unlinked
+      countMap.homepage += r.homepage
     })
     sendSuccess(res, { reviews: list.rows, counts: countMap })
   } catch (err) {
@@ -2688,7 +2730,7 @@ app.post('/api/admin/product-reviews/relink', authenticateAndAttach as any, requ
 
 app.patch('/api/admin/product-reviews/:id', authenticateAndAttach as any, requireAnyPermission(['reviews:update', 'products:update']), async (req, res) => {
   try {
-    const { status, is_featured } = req.body || {}
+    const { status, is_featured, show_on_homepage } = req.body || {}
     const sets: string[] = []
     const params: any[] = [req.params.id]
     if (status !== undefined) {
@@ -2699,6 +2741,23 @@ app.patch('/api/admin/product-reviews/:id', authenticateAndAttach as any, requir
     if (is_featured !== undefined) {
       params.push(!!is_featured)
       sets.push(`is_featured = $${params.length}`)
+    }
+    if (show_on_homepage !== undefined) {
+      if (show_on_homepage) {
+        // The homepage carousel only shows approved 5★ reviews
+        const check = await pool.query(
+          `SELECT rating, COALESCE(status, CASE WHEN is_approved THEN 'approved' ELSE 'pending' END) AS status
+           FROM product_reviews WHERE id = $1`,
+          [req.params.id]
+        )
+        if (check.rows.length === 0) return sendError(res, 404, 'Review not found')
+        const effectiveStatus = status ?? check.rows[0].status
+        if (check.rows[0].rating !== 5 || effectiveStatus !== 'approved') {
+          return sendError(res, 400, 'Only approved 5-star reviews can be shown on the homepage')
+        }
+      }
+      params.push(!!show_on_homepage)
+      sets.push(`show_on_homepage = $${params.length}`)
     }
     if (sets.length === 0) return sendError(res, 400, 'Nothing to update')
     const { rows } = await pool.query(
@@ -2740,7 +2799,8 @@ app.get('/api/product-questions/product/:productId', async (req, res) => {
         CASE WHEN pq.answer IS NOT NULL THEN 0 ELSE 1 END,
         pq.created_at DESC
     `, [productId])
-    sendSuccess(res, rows)
+    // Public endpoint: never expose who asked by email
+    sendSuccess(res, rows.map(({ customer_email: _email, ...question }: any) => question))
   } catch (err) {
     sendError(res, 500, 'Failed to fetch product questions', err)
   }
@@ -4002,8 +4062,19 @@ app.post('/api/orders', allowOrderCreation as any, async (req, res) => {
 
     // GST is worked out here from each product's rate in force now (prices are GST-inclusive, so
     // it doesn't change the total). Each item keeps its rate + amounts for the invoice.
-    const { items: gstItems, summary: gstSummary } = await priceOrderGst(pool, items)
+    // Coupon, member discount and coins are shown on the invoice, so they come off the taxable
+    // value (GST s.15(3)(a)); each line carries its share as order_discount.
+    const orderLevelDiscount = Math.max(0, segment_discount + discNum + coinsRupee)
+    const { items: gstItems, summary: gstSummary } = await priceOrderGst(pool, items, new Date(), orderLevelDiscount)
     const tax = gstSummary.gst
+
+    // Nothing left to pay (coupon and/or coins cover it): no payment gateway is involved, so the
+    // order is settled now. Decided here from the verified total, never from the client's word.
+    const isFreeOrder = expectedTotal === 0
+    const orderPaymentMethod = isFreeOrder ? freeOrderPaymentMethod(discNum + segment_discount, coinsNum) : payment_method
+    const orderPaymentType = isFreeOrder ? 'prepaid' : payment_type
+    const orderPaymentStatus = isFreeOrder ? 'paid' : payment_status
+    const orderCod = isFreeOrder ? false : cod
 
     // Import order number generation utilities
     const { generateOrderNumber, generateNewInvoiceNumber } = await import('./utils/invoiceUtils')
@@ -4031,10 +4102,10 @@ app.post('/api/orders', allowOrderCreation as any, async (req, res) => {
       shipping, 
       tax, 
       expectedTotal, 
-      payment_method, 
-      payment_type, 
-      payment_status, 
-      cod,
+      orderPaymentMethod, 
+      orderPaymentType, 
+      orderPaymentStatus, 
+      orderCod,
       affiliate_id || null,
       discount_code || null,
       discount_amount || 0,
@@ -4447,10 +4518,13 @@ app.post('/api/orders', allowOrderCreation as any, async (req, res) => {
 app.post('/api/cancellations/request', authenticateToken, (req, res) => cancellationRoutes.requestCancellation(pool, req, res))
 app.post('/api/cancellations/cancel', authenticateToken, (req, res) => cancellationRoutes.cancelOrderImmediate(pool, req, res, io))
 app.get('/api/cancellations', authenticateToken, (req, res) => cancellationRoutes.getUserCancellations(pool, req, res))
-app.get('/api/cancellations/:id', authenticateToken, (req, res) => cancellationRoutes.getCancellationDetails(pool, req, res))
+// Before /:id, or "admin" would be read as a cancellation id
 app.get('/api/cancellations/admin/all', authenticateAndAttach as any, requirePermission(['orders:read']), (req, res) => cancellationRoutes.getAllCancellations(pool, req, res))
+app.get('/api/cancellations/:id', authenticateToken, (req, res) => cancellationRoutes.getCancellationDetails(pool, req, res))
 app.put('/api/cancellations/:id/approve', authenticateAndAttach as any, requirePermission(['orders:update']), (req, res) => cancellationRoutes.approveCancellation(pool, req, res))
 app.put('/api/cancellations/:id/reject', authenticateAndAttach as any, requirePermission(['orders:update']), (req, res) => cancellationRoutes.rejectCancellation(pool, req, res))
+app.put('/api/cancellations/:id/refund', authenticateAndAttach as any, requirePermission(['orders:update']), (req, res) => cancellationRoutes.retryCancellationRefund(pool, req, res))
+app.put('/api/cancellations/:id/mark-refunded', authenticateAndAttach as any, requirePermission(['orders:update']), (req, res) => cancellationRoutes.markCancellationRefunded(pool, req, res))
 
 // PUT update order by ID
 app.put('/api/orders/:id', authenticateAndAttach as any, requirePermission(['orders:update']), async (req, res) => {
@@ -4476,6 +4550,8 @@ app.put('/api/orders/:id', authenticateAndAttach as any, requirePermission(['ord
     
     // Handle Shiprocket cancellation if status is being changed to 'cancelled'
     let shiprocketCancelled = false
+    /** Cancellation record to refund through once the order is saved as cancelled */
+    let adminCancellationId: number | null = null
     if (isCancelling) {
       try {
         const { rows: shipments } = await pool.query(
@@ -4519,14 +4595,25 @@ app.put('/api/orders/:id', authenticateAndAttach as any, requirePermission(['ord
           [id, 'pending', 'approved']
         )
 
-        if (existingCancellation.length === 0) {
+        if (existingCancellation.length > 0) {
+          // A customer's request exists: cancelling the order approves it, and the refund runs through it
+          const existing = existingCancellation[0]
+          if (existing.status === 'pending') {
+            await pool.query(
+              `UPDATE order_cancellations SET status = 'approved', processed_at = now(), updated_at = now() WHERE id = $1`,
+              [existing.id]
+            )
+          }
+          adminCancellationId = existing.id
+        } else {
           const cancellationReason = note || 'Cancelled by admin'
           const refundAmount = parseFloat(currentOrder.total || '0')
-          
-          await pool.query(
-            `INSERT INTO order_cancellations 
+
+          const { rows: createdCancellation } = await pool.query(
+            `INSERT INTO order_cancellations
             (order_id, order_number, user_id, cancellation_reason, cancellation_type, refund_amount, status)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            RETURNING id`,
             [
               id,
               currentOrder.order_number,
@@ -4537,6 +4624,7 @@ app.put('/api/orders/:id', authenticateAndAttach as any, requirePermission(['ord
               'approved' // Auto-approve admin cancellations
             ]
           )
+          adminCancellationId = createdCancellation[0]?.id ?? null
         }
       } catch (cancellationErr: any) {
         console.error('Error creating cancellation record:', cancellationErr)
@@ -4658,6 +4746,14 @@ app.put('/api/orders/:id', authenticateAndAttach as any, requirePermission(['ord
     const response = { ...rows[0] }
     if (isCancelling) {
       (response as any).shiprocket_cancelled = shiprocketCancelled
+      // Refund the customer: Razorpay for online payments, flagged for a manual payout for collected COD
+      if (adminCancellationId) {
+        const { refundCancellation, describeRefund } = await import('./services/cancellationRefund')
+        const outcome = await refundCancellation(pool, adminCancellationId)
+        ;(response as any).refund = { ...outcome, message: describeRefund(outcome) }
+      } else {
+        ;(response as any).refund = { status: 'failed', message: 'No cancellation record was created, so no refund was started. Check Cancellations & refunds.' }
+      }
     }
     
     sendSuccess(res, response)

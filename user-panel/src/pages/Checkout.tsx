@@ -656,6 +656,16 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
     Math.max(0, grandTotalBeforeDiscounts - segmentDiscountAmount - discountAmount - coinsDiscount)
   )
 
+  // Coupon and/or Nefol coins cover the whole order: nothing to pay, so there is no payment
+  // step — the button places the order directly (the server re-checks the ₹0 total)
+  const isFreeOrder = grandTotal <= 0 && calcSubtotal > 0
+  const freeCoveredBy =
+    (discountAmount > 0 || segmentDiscountAmount > 0) && useCoins && coinsToUse > 0
+      ? 'your coupon and Nefol coins'
+      : useCoins && coinsToUse > 0
+        ? 'your Nefol coins'
+        : 'your coupon'
+
   // Payment rules: <1000 prepaid/postpaid, >1000 prepaid only
   const canUsePostpaid = grandTotal < 1000
   const isCOD = selectedPayment === 'cod'
@@ -708,7 +718,7 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
   const handleRazorpayPayment = async () => {
     try {
       // If grandTotal is 0 (fully paid with coins), don't proceed with Razorpay
-      if (grandTotal <= 0 && useCoins && (coinsToUse / 10) >= finalSubtotal) {
+      if (grandTotal <= 0 && isFreeOrder) {
         setError('Order is fully paid with coins. Please use the regular order placement.')
         setLoading(false)
         return
@@ -1064,13 +1074,13 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
     
     // Validate: If coins don't cover full amount, user must select a payment method
     // But if grandTotal is 0 (fully paid with coins), no payment method needed
-    if (useCoins && (coinsToUse / 10) < finalSubtotal && grandTotal > 0 && !selectedPayment) {
+    if (useCoins && coinsToUse > 0 && !isFreeOrder && grandTotal > 0 && !selectedPayment) {
       setError('Please select a payment method for the remaining amount')
       return
     }
     
     // If grandTotal is 0 (fully paid with coins), skip payment gateway
-    if (grandTotal <= 0 && useCoins && (coinsToUse / 10) >= finalSubtotal) {
+    if (grandTotal <= 0 && isFreeOrder) {
       // Order is fully paid with coins, proceed directly to order creation
       setLoading(true)
       try {
@@ -1130,8 +1140,9 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
           shipping: roundPrice(shipping),
           tax: calculatedTax, // informational: the backend recomputes GST itself
           total: roundPrice(grandTotal), // Will be 0 when fully paid with coins
-          payment_method: 'coins', // Fully paid with coins
-          payment_type: 'prepaid', // Coins are prepaid
+          // Recorded by the server from the verified ₹0 total; sent for older backends
+          payment_method: useCoins && coinsToUse > 0 ? (discountAmount > 0 ? 'coupon+coins' : 'coins') : 'coupon',
+          payment_type: 'prepaid',
           status: 'created',
           affiliate_id: affiliateId,
           discount_code: appliedDiscount?.code || null,
@@ -1240,8 +1251,8 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
         shipping: roundPrice(shipping),
         tax: calculatedTax, // informational: the backend recomputes GST itself
         total: roundPrice(grandTotal),
-        payment_method: useCoins && (coinsToUse / 10) >= finalSubtotal ? 'coins' : selectedPayment,
-        payment_type: isCOD ? 'cod' : (useCoins && (coinsToUse / 10) >= finalSubtotal ? 'prepaid' : paymentType),
+        payment_method: isFreeOrder ? 'coins' : selectedPayment,
+        payment_type: isCOD ? 'cod' : (isFreeOrder ? 'prepaid' : paymentType),
         status: 'created',
         affiliate_id: affiliateId,
         discount_code: appliedDiscount?.code || null,
@@ -1434,7 +1445,12 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
                 <div className="border-t-2 border-gray-400 pt-2 mt-2">
                   <div className="flex justify-between text-xl font-bold">
                     <span className="text-black">Net Payable Amount</span>
-                    <span className="text-black">₹{formatPrice(roundPrice(grandTotal))}</span>
+                    <span className="text-black">
+                      {isFreeOrder && (
+                        <span className="mr-2 rounded-full bg-green-100 px-2 py-0.5 align-middle text-xs font-semibold uppercase tracking-wide text-green-800">Free</span>
+                      )}
+                      ₹{formatPrice(roundPrice(grandTotal))}
+                    </span>
                   </div>
                 </div>
                 
@@ -1549,9 +1565,9 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
                         <p className="font-semibold">
                           Remaining to pay: ₹{formatPrice(roundPrice(Math.max(0, finalSubtotal - (coinsToUse / 10))))}
                         </p>
-                        {(coinsToUse / 10) >= finalSubtotal && (
+                        {isFreeOrder && (
                           <p className="text-green-700 font-semibold">
-                            ✓ Order fully paid with coins! No additional payment needed.
+                            ✓ Nothing left to pay. Place your order below.
                           </p>
                         )}
                       </div>
@@ -1567,7 +1583,20 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
             <h2 className="text-xl font-bold text-black mb-4">Payment</h2>
             <p className="text-sm text-slate-600 mb-4">All transactions are secure and encrypted.</p>
             
+            {isFreeOrder && (
+              <div className="mb-6 flex items-start gap-3 rounded-lg border-2 border-green-300 bg-green-50 p-4" role="status">
+                <span className="mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-green-600 text-sm font-bold text-white" aria-hidden="true">✓</span>
+                <div>
+                  <h3 className="font-semibold text-green-900">Nothing to pay</h3>
+                  <p className="text-sm text-green-800">
+                    {freeCoveredBy.charAt(0).toUpperCase() + freeCoveredBy.slice(1)} cover{freeCoveredBy === 'your coupon' ? 's' : ''} this order in full, so no payment is needed. Your invoice will show it as free of cost.
+                  </p>
+                </div>
+              </div>
+            )}
+
             {/* Prepaid Offers Section */}
+            {!isFreeOrder && (
             <div className="mb-6 p-4 bg-gradient-to-r from-blue-50 to-indigo-50 rounded-lg border-2 border-blue-200">
               <div className="flex items-start gap-3">
                 <div className="flex-shrink-0">
@@ -1585,11 +1614,12 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
                 </div>
               </div>
             </div>
+            )}
             
             {/* Payment Method Selection */}
             <div className="space-y-3 mb-4">
               {/* Show payment methods for remaining amount if coins don't cover full amount */}
-              {useCoins && (coinsToUse / 10) < finalSubtotal && (
+              {useCoins && coinsToUse > 0 && !isFreeOrder && (
                 <div className="mb-4 p-3 bg-blue-50 rounded-lg border border-blue-200">
                   <p className="text-sm font-medium text-blue-900 mb-3">
                     Select Payment Method for Remaining Amount: ₹{formatPrice(roundPrice(Math.max(0, finalSubtotal - (coinsToUse / 10))))}
@@ -1598,7 +1628,7 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
               )}
 
               {/* Razorpay Secure - Default payment method */}
-              {(!useCoins || (coinsToUse / 10) < finalSubtotal) && (
+              {!isFreeOrder && (
                 <label className={`flex items-start p-4 rounded-lg border-2 cursor-pointer transition-all ${
                   selectedPayment === 'razorpay'
                     ? 'border-blue-500 bg-blue-50'
@@ -1610,21 +1640,21 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
                     value="razorpay"
                     checked={selectedPayment === 'razorpay'}
                     onChange={(e) => setSelectedPayment(e.target.value)}
-                    disabled={useCoins && (coinsToUse / 10) >= finalSubtotal}
+                    disabled={isFreeOrder}
                     className="mt-1 mr-3 w-5 h-5 bg-white border-2 border-black focus:ring-2 focus:ring-blue-500 cursor-pointer"
                     style={{ accentColor: 'var(--nf-primary)' }}
                   />
                   <div className="flex-1">
                     <div className="font-medium text-slate-700 text-gray-900">
                       Razorpay Secure (UPI, Cards, Int'l Cards, Wallets)
-                      {useCoins && (coinsToUse / 10) < finalSubtotal && (
+                      {useCoins && coinsToUse > 0 && !isFreeOrder && (
                         <span className="text-xs text-slate-500 ml-2">
                           (Pay ₹{formatPrice(roundPrice(Math.max(0, finalSubtotal - (coinsToUse / 10))))})
                         </span>
                       )}
                     </div>
                     <div className="text-xs text-slate-500 mt-1 flex items-center gap-1">
-                      {useCoins && (coinsToUse / 10) < finalSubtotal ? (
+                      {useCoins && coinsToUse > 0 && !isFreeOrder ? (
                         <span>Pay remaining ₹{formatPrice(roundPrice(Math.max(0, finalSubtotal - (coinsToUse / 10))))} via Razorpay</span>
                       ) : (
                         <>
@@ -1646,7 +1676,7 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
               )}
 
               {/* Cash on Delivery - Secondary option */}
-              {(!useCoins || (coinsToUse / 10) < finalSubtotal) && (
+              {!isFreeOrder && (
                 <label className={`flex items-start p-4 rounded-lg border-2 cursor-pointer transition-all ${
                   selectedPayment === 'cod'
                     ? 'border-blue-500 bg-blue-50'
@@ -1658,14 +1688,14 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
                     value="cod"
                     checked={selectedPayment === 'cod'}
                     onChange={(e) => setSelectedPayment(e.target.value)}
-                    disabled={useCoins && (coinsToUse / 10) >= finalSubtotal}
+                    disabled={isFreeOrder}
                     className="mt-1 mr-3 w-5 h-5 bg-white border-2 border-black focus:ring-2 focus:ring-blue-500 cursor-pointer"
                     style={{ accentColor: 'var(--nf-primary)' }}
                   />
                   <div className="flex-1">
                     <div className="font-medium text-slate-700 text-gray-900">
                       Cash on Delivery
-                      {useCoins && (coinsToUse / 10) < finalSubtotal && (
+                      {useCoins && coinsToUse > 0 && !isFreeOrder && (
                         <span className="text-xs text-slate-500 ml-2">
                           (Pay ₹{formatPrice(roundPrice(Math.max(0, grandTotal)))} on delivery)
                         </span>
@@ -2073,9 +2103,9 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
             onMouseEnter={(e) => e.currentTarget.style.backgroundColor = 'var(--nf-primary-hover)'}
             onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'var(--nf-primary)'}
           >
-            {loading ? 'Processing Order...' : 
-             useCoins && (coinsToUse / 10) >= finalSubtotal ? `Place Order (Paid with ${coinsToUse} Coins)` :
-             useCoins && (coinsToUse / 10) < finalSubtotal ? `Use ${coinsToUse} Coins + Pay ₹${formatPrice(roundPrice(grandTotal))} ${isCOD ? '(Cash on Delivery)' : selectedPayment === 'razorpay' ? 'Now' : ''}` :
+            {loading ? (isFreeOrder ? 'Placing order...' : 'Processing Order...') : 
+             isFreeOrder ? 'Place order' :
+             useCoins && coinsToUse > 0 && !isFreeOrder ? `Use ${coinsToUse} Coins + Pay ₹${formatPrice(roundPrice(grandTotal))} ${isCOD ? '(Cash on Delivery)' : selectedPayment === 'razorpay' ? 'Now' : ''}` :
              isCOD ? `Place Order (Cash on Delivery) - ₹${formatPrice(roundPrice(grandTotal))}` : 
              `Pay now`}
           </button>
@@ -2517,7 +2547,20 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
             <h2 className="text-xl font-bold text-black mb-4">Payment</h2>
             <p className="text-sm text-slate-600 dark:text-slate-400 mb-4">All transactions are secure and encrypted.</p>
             
+            {isFreeOrder && (
+              <div className="mb-6 flex items-start gap-3 rounded-lg border-2 border-green-300 bg-green-50 p-4" role="status">
+                <span className="mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-green-600 text-sm font-bold text-white" aria-hidden="true">✓</span>
+                <div>
+                  <h3 className="font-semibold text-green-900">Nothing to pay</h3>
+                  <p className="text-sm text-green-800">
+                    {freeCoveredBy.charAt(0).toUpperCase() + freeCoveredBy.slice(1)} cover{freeCoveredBy === 'your coupon' ? 's' : ''} this order in full, so no payment is needed. Your invoice will show it as free of cost.
+                  </p>
+                </div>
+              </div>
+            )}
+
             {/* Prepaid Offers Section */}
+            {!isFreeOrder && (
             <div className="mb-6 p-4 bg-gradient-to-r from-blue-50 to-indigo-50 rounded-lg border-2 border-blue-200">
               <div className="flex items-start gap-3">
                 <div className="flex-shrink-0">
@@ -2535,6 +2578,7 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
                 </div>
               </div>
             </div>
+            )}
             
             {/* Payment Method Selection */}
             <div className="space-y-3 mb-4">
@@ -2603,9 +2647,9 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
                             <p className="font-semibold">
                               Remaining to pay: ₹{roundPrice(Math.max(0, finalSubtotal - (coinsToUse / 10))).toLocaleString()}
                             </p>
-                            {(coinsToUse / 10) >= finalSubtotal && (
+                            {isFreeOrder && (
                               <p className="text-green-700 font-semibold">
-                                ✓ Order fully paid with coins! No additional payment needed.
+                                ✓ Nothing left to pay. Place your order below.
                               </p>
                             )}
                           </div>
@@ -2616,7 +2660,7 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
                 </div>
               )}
               
-              {useCoins && (coinsToUse / 10) < finalSubtotal && (
+              {useCoins && coinsToUse > 0 && !isFreeOrder && (
                 <div className="mb-4 p-3 bg-blue-50 rounded-lg border border-blue-200">
                   <p className="text-sm font-medium text-blue-900 mb-3">
                     Select Payment Method for Remaining Amount: ₹{formatPrice(roundPrice(Math.max(0, finalSubtotal - (coinsToUse / 10))))}
@@ -2624,7 +2668,7 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
                 </div>
               )}
 
-              {(!useCoins || (coinsToUse / 10) < finalSubtotal) && (
+              {!isFreeOrder && (
                 <label className={`flex items-start p-4 rounded-lg border-2 cursor-pointer transition-all ${
                   selectedPayment === 'razorpay'
                     ? 'border-blue-500 bg-blue-50'
@@ -2636,21 +2680,21 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
                     value="razorpay"
                     checked={selectedPayment === 'razorpay'}
                     onChange={(e) => setSelectedPayment(e.target.value)}
-                    disabled={useCoins && (coinsToUse / 10) >= finalSubtotal}
+                    disabled={isFreeOrder}
                     className="mt-1 mr-3 w-5 h-5 bg-white border-2 border-black focus:ring-2 focus:ring-blue-500 cursor-pointer"
                     style={{ accentColor: 'var(--nf-primary)' }}
                   />
                   <div className="flex-1">
                     <div className="font-medium text-slate-700 text-gray-900">
                       Razorpay Secure (UPI, Cards, Int'l Cards, Wallets)
-                      {useCoins && (coinsToUse / 10) < finalSubtotal && (
+                      {useCoins && coinsToUse > 0 && !isFreeOrder && (
                         <span className="text-xs text-slate-500 ml-2">
                           (Pay ₹{formatPrice(roundPrice(Math.max(0, finalSubtotal - (coinsToUse / 10))))})
                         </span>
                       )}
                     </div>
                     <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1">
-                      {useCoins && (coinsToUse / 10) < finalSubtotal ? (
+                      {useCoins && coinsToUse > 0 && !isFreeOrder ? (
                         <span>Pay remaining ₹{formatPrice(roundPrice(Math.max(0, finalSubtotal - (coinsToUse / 10))))} via Razorpay</span>
                       ) : (
                         <>
@@ -2671,7 +2715,7 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
                 </label>
               )}
 
-              {(!useCoins || (coinsToUse / 10) < finalSubtotal) && (
+              {!isFreeOrder && (
                 <label className={`flex items-start p-4 rounded-lg border-2 cursor-pointer transition-all ${
                   selectedPayment === 'cod'
                     ? 'border-blue-500 bg-blue-50'
@@ -2683,14 +2727,14 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
                     value="cod"
                     checked={selectedPayment === 'cod'}
                     onChange={(e) => setSelectedPayment(e.target.value)}
-                    disabled={useCoins && (coinsToUse / 10) >= finalSubtotal}
+                    disabled={isFreeOrder}
                     className="mt-1 mr-3 w-5 h-5 bg-white border-2 border-black focus:ring-2 focus:ring-blue-500 cursor-pointer"
                     style={{ accentColor: 'var(--nf-primary)' }}
                   />
                   <div className="flex-1">
                     <div className="font-medium text-slate-700 text-gray-900">
                       Cash on Delivery
-                      {useCoins && (coinsToUse / 10) < finalSubtotal && (
+                      {useCoins && coinsToUse > 0 && !isFreeOrder && (
                         <span className="text-xs text-slate-500 ml-2">
                           (Pay ₹{formatPrice(roundPrice(Math.max(0, grandTotal)))} on delivery)
                         </span>
@@ -2714,9 +2758,9 @@ export default function Checkout({ affiliateId }: CheckoutProps) {
             onMouseEnter={(e) => e.currentTarget.style.backgroundColor = 'var(--nf-primary-hover)'}
             onMouseLeave={(e) => e.currentTarget.style.backgroundColor = 'var(--nf-primary)'}
           >
-            {loading ? 'Processing Order...' : 
-             useCoins && (coinsToUse / 10) >= finalSubtotal ? `Place Order (Paid with ${coinsToUse} Coins)` :
-             useCoins && (coinsToUse / 10) < finalSubtotal ? `Use ${coinsToUse} Coins + Pay ₹${formatPrice(roundPrice(grandTotal))} ${isCOD ? '(Cash on Delivery)' : selectedPayment === 'razorpay' ? 'Now' : ''}` :
+            {loading ? (isFreeOrder ? 'Placing order...' : 'Processing Order...') : 
+             isFreeOrder ? 'Place order' :
+             useCoins && coinsToUse > 0 && !isFreeOrder ? `Use ${coinsToUse} Coins + Pay ₹${formatPrice(roundPrice(grandTotal))} ${isCOD ? '(Cash on Delivery)' : selectedPayment === 'razorpay' ? 'Now' : ''}` :
              isCOD ? `Place Order (Cash on Delivery) - ₹${formatPrice(roundPrice(grandTotal))}` : 
              `Pay now`}
           </button>

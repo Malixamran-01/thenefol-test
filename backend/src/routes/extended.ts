@@ -5,6 +5,7 @@ import fs from 'fs'
 import { Server as SocketIOServer } from 'socket.io'
 import { sendError, sendSuccess, authenticateToken } from '../utils/apiHelpers'
 import { parseProductDescriptionCSV } from '../utils/csv'
+import { applySavedProductEdits } from '../services/productCsvOverlay'
 import { getRazorpay } from '../config/razorpay'
 import { generateAmazonInvoiceHTML } from '../utils/amazonInvoiceTemplate'
 
@@ -19,8 +20,9 @@ export function registerExtendedRoutes(app: express.Express, pool: Pool, io: Soc
       }
 
       const raw = fs.readFileSync(csvPath, 'utf8')
-      // Quoted cells may span lines, so parse the whole file rather than line by line
-      sendSuccess(res, parseProductDescriptionCSV(raw))
+      // Quoted cells may span lines, so parse the whole file rather than line by line.
+      // Saved admin edits (names, descriptions, GST %, …) win over the file's original text.
+      sendSuccess(res, await applySavedProductEdits(pool, parseProductDescriptionCSV(raw)))
     } catch (err) {
       sendError(res, 500, 'Failed to read products CSV', err)
     }

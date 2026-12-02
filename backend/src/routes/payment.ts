@@ -456,11 +456,17 @@ export const razorpayWebhook = (pool: any) => async (req: any, res: any) => {
       const cancellationId = refundData.notes?.cancellation_id
 
       if (cancellationId) {
+        // Clear the refund id so staff can retry it from Cancellations & refunds
         await pool.query(
-          `UPDATE order_cancellations 
-          SET refund_status = 'failed', updated_at = now() 
-          WHERE id = $1`,
-          [cancellationId]
+          `UPDATE order_cancellations
+          SET refund_status = 'failed', razorpay_refund_id = NULL, updated_at = now(),
+              refund_error = $2
+          WHERE id = $1 AND (razorpay_refund_id IS NULL OR razorpay_refund_id = $3)`,
+          [
+            cancellationId,
+            String(refundData.error_description || refundData.error_reason || 'Razorpay reported the refund as failed').slice(0, 500),
+            refundData.id || null,
+          ]
         )
         console.log('❌ Refund failed for cancellation:', cancellationId)
       }

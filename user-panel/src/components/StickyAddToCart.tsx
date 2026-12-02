@@ -71,6 +71,7 @@ export default function StickyAddToCart({
 
   return (
     <div 
+      data-sticky-cart
       className={`fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 shadow-lg z-50 transform transition-transform duration-300 ${
         isVisible ? 'translate-y-0' : 'translate-y-full'
       } ${className}`}

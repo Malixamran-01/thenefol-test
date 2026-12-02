@@ -79,6 +79,10 @@ export function generateAmazonInvoiceHTML(
       addToSlab(taxRatePercent, netAmount, itemTax)
       const itemDiscount = discount
       const itemTotalAfterDiscount = itemTotal - itemDiscount
+      // This line's share of the coupon / member discount / coins (new orders only), already
+      // taken out of its taxable value and GST when the order was placed
+      const orderShare = Math.max(0, parseFloat(item.order_discount || 0) || 0)
+      const lineFree = orderShare > 0 && orderShare >= itemTotalAfterDiscount - 0.005
 
       totalNetAmount += netAmount
       totalTaxAmount += itemTax
@@ -97,6 +101,7 @@ export function generateAmazonInvoiceHTML(
             <div class="item-name">${esc(productName)}</div>
             ${sub ? `<div class="sub">${sub}</div>` : ''}
             ${itemDiscount > 0 ? `<div class="sub">Discount −${money(itemDiscount)}</div>` : ''}
+            ${orderShare > 0 ? `<div class="sub">${lineFree ? 'Free of cost' : 'Coupon / coins'} −${money(orderShare)}</div>` : ''}
           </td>
           <td class="text-center">${quantity}</td>
           <td class="text-right">${money(netAmount)}</td>
@@ -163,10 +168,17 @@ export function generateAmazonInvoiceHTML(
     const coinsUsed = parseFloat(order.coins_used || 0)
     const coinsDiscount = coinsUsed / 10 // 1 rupee = 10 coins
 
+    const segmentDiscount = parseFloat(order.segment_discount || 0) || 0
+
     // Calculate final total after order-level discounts
     const subtotalBeforeDiscounts = totalAmount + shippingCharges
-    const finalTotal = Math.max(0, subtotalBeforeDiscounts - orderDiscountAmount - coinsDiscount)
-    const amountInWords = numberToWords(Math.round(finalTotal))
+    const finalTotal = Math.max(0, subtotalBeforeDiscounts - segmentDiscount - orderDiscountAmount - coinsDiscount)
+    // Coupon / coins covered everything: the goods are supplied free of cost (₹0 invoice value)
+    const freeOfCost = subtotalBeforeDiscounts > 0 && Math.round(finalTotal) === 0
+    const foc = freeOfCost ? ' <em class="foc">(Free of cost)</em>' : ''
+    const amountInWords = freeOfCost
+      ? 'Zero (supplied free of cost)'
+      : numberToWords(Math.round(finalTotal))
 
     const formatDate = (date: string) => {
       const d = new Date(date)
@@ -225,7 +237,7 @@ export function generateAmazonInvoiceHTML(
       ['Order No', esc(order.order_number || 'N/A')],
       ['Order Date', orderDate],
       ['Place of Supply', placeOfSupply ? `${esc(placeOfSupply)}${placeOfSupplyCode ? ` (${esc(placeOfSupplyCode)})` : ''}` : 'N/A'],
-      ['Payment', esc(order.payment_method === 'cod' || order.cod ? 'Cash on Delivery' : order.payment_method ? 'Prepaid' : '—')],
+      ['Payment', esc(freeOfCost ? 'Free of cost' : order.payment_method === 'cod' || order.cod ? 'Cash on Delivery' : order.payment_method ? 'Prepaid' : '—')],
     ]
 
     return `
@@ -314,6 +326,8 @@ export function generateAmazonInvoiceHTML(
     .totals .row { display: flex; justify-content: space-between; padding: 1px 0; font-size: 6.6pt; }
     .grand { display: flex; justify-content: space-between; align-items: center; background: var(--midnight); color: #fff; padding: 4px 7px; margin-top: 2px; border-radius: 3px; border-left: 3px solid var(--gold); font-size: 9pt; font-weight: 700; }
     .grand .amt { color: var(--gold); }
+    .totals .foc { font-style: normal; font-weight: 700; color: var(--gold-deep); }
+    .grand .foc-tag { margin-left: 4px; padding: 0 4px; border: 1px solid var(--gold); border-radius: 2px; font-size: 5.6pt; letter-spacing: 0.06em; text-transform: uppercase; color: var(--gold); vertical-align: middle; }
 
     .footer { display: flex; justify-content: space-between; align-items: flex-end; gap: 8px; margin-top: 5px; padding-top: 4px; border-top: 1px solid var(--rule); }
     .footer .notes { font-size: 5.6pt; line-height: 1.3; color: var(--ink-mid); flex: 1; }
@@ -414,10 +428,11 @@ export function generateAmazonInvoiceHTML(
     <div class="words"><strong>Amount in words:</strong><br/>${esc(amountInWords)}</div>
     <div class="totals">
       <div class="row"><span>Subtotal (incl. GST)</span><span>${money(subtotalBeforeDiscounts)}</span></div>
-      ${orderDiscountCode && orderDiscountAmount > 0 ? `<div class="row"><span>Coupon (${esc(orderDiscountCode)})</span><span>−${money(orderDiscountAmount)}</span></div>` : ''}
-      ${!orderDiscountCode && orderDiscountAmount > 0 ? `<div class="row"><span>Discount</span><span>−${money(orderDiscountAmount)}</span></div>` : ''}
-      ${coinsUsed > 0 ? `<div class="row"><span>Nefol Coins (${coinsUsed})</span><span>−${money(coinsDiscount)}</span></div>` : ''}
-      <div class="grand"><span>Grand Total</span><span class="amt">${money(finalTotal)}</span></div>
+      ${segmentDiscount > 0 ? `<div class="row"><span>Member discount${foc}</span><span>−${money(segmentDiscount)}</span></div>` : ''}
+      ${orderDiscountCode && orderDiscountAmount > 0 ? `<div class="row"><span>Coupon (${esc(orderDiscountCode)})${foc}</span><span>−${money(orderDiscountAmount)}</span></div>` : ''}
+      ${!orderDiscountCode && orderDiscountAmount > 0 ? `<div class="row"><span>Discount${foc}</span><span>−${money(orderDiscountAmount)}</span></div>` : ''}
+      ${coinsUsed > 0 ? `<div class="row"><span>Nefol Coins (${coinsUsed})${foc}</span><span>−${money(coinsDiscount)}</span></div>` : ''}
+      <div class="grand"><span>Grand Total${freeOfCost ? ' <span class="foc-tag">Free of cost</span>' : ''}</span><span class="amt">${money(finalTotal)}</span></div>
     </div>
     </div>
 

@@ -1,6 +1,11 @@
 import React, { Fragment, useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import SocialSneakPeek from '../components/SocialSneakPeek'
+import ConcernAccordion from '../components/ConcernAccordion'
+import CategoryShowcase from '../components/CategoryShowcase'
+import BotanicalScience from '../components/BotanicalScience'
+import ReviewsShowcase from '../components/ReviewsShowcase'
+import IngredientMarquee from '../components/IngredientMarquee'
 import JustLandedProductCard from '../components/JustLandedProductCard'
 import NewArrivalsSection from '../components/NewArrivalsSection'
 import GoogleReviewsSection from '../components/GoogleReviewsSection'
@@ -18,6 +23,8 @@ import {
 import { sortProductList } from '../utils/justLandedProducts'
 import { isNewArrival } from '../../../common/src/productBadges'
 import { announcementLoop, parseAnnouncements } from '../../../common/src/announcements'
+import { CONCERN_PANELS_SECTION, parseConcernPanelImages } from '../../../common/src/concernPanels'
+import { SCIENCE_SECTION, parseScienceSection, type ScienceSectionMedia } from '../../../common/src/scienceSection'
 export default function Home() {
   const { items: products, loading: productsLoading } = useProducts()
   const { addItem } = useCart()
@@ -79,6 +86,10 @@ export default function Home() {
     'Combos': '/IMAGES/combo.webp'
   })
   const [commitmentImages, setCommitmentImages] = useState<string[]>([])
+  /** Shop by Concern panel photos from Admin → Homepage layout, keyed by concern slug */
+  const [concernPhotos, setConcernPhotos] = useState<Record<string, string>>({})
+  /** Science of Botanicals background video from Admin → Homepage layout */
+  const [scienceMedia, setScienceMedia] = useState<ScienceSectionMedia>({ video: null, poster: null })
   const [completeKitImage, setCompleteKitImage] = useState<string>('')
   const [marketplaceLogos, setMarketplaceLogos] = useState<string[]>([])
   const [nefolCollection, setNefolCollection] = useState<any>({
@@ -185,6 +196,19 @@ export default function Home() {
             })
           }
         }
+
+        const concernPanelSection = sections.find((s: any) => s.section_type === CONCERN_PANELS_SECTION)
+        const photos = Object.fromEntries(
+          Object.entries(parseConcernPanelImages(concernPanelSection?.content)).map(([slug, url]) => [slug, normalizeUrl(url)])
+        )
+        setConcernPhotos((prev) => (JSON.stringify(prev) === JSON.stringify(photos) ? prev : photos))
+
+        const science = parseScienceSection(sections.find((s: any) => s.section_type === SCIENCE_SECTION)?.content)
+        const scienceNext = {
+          video: science.video ? normalizeUrl(science.video) : null,
+          poster: science.poster ? normalizeUrl(science.poster) : null,
+        }
+        setScienceMedia((prev) => (prev.video === scienceNext.video && prev.poster === scienceNext.poster ? prev : scienceNext))
 
         const commitmentSection = sections.find((s: any) => s.section_type === 'commitments')
         if (commitmentSection?.content?.images) {
@@ -383,7 +407,7 @@ export default function Home() {
         const chars = half.reduce((n, m) => n + m.length, 0)
         const duration = `${Math.max(20, Math.round(chars * 0.28))}s`
         return (
-        <section className="relative py-2 overflow-hidden mt-0 sm:mt-2 md:mt-4" style={{ backgroundColor: 'var(--nf-announcement-bg)' }} aria-label="Announcements">
+        <section className="relative py-2 overflow-hidden" style={{ backgroundColor: 'var(--nf-announcement-bg)' }} aria-label="Announcements">
           <p className="sr-only">{announcements.join('. ')}</p>
           <div className="scrolling-text-wrapper" aria-hidden="true">
             <div className="scrolling-text-content" style={{ animationDuration: duration }}>
@@ -454,17 +478,17 @@ export default function Home() {
         </section>
         )
       })()}
-      {/* Top Media Carousel Section - Above Hero Banner */}
+      {/* Top Media Carousel (hero) - full-bleed, edge to edge, flush under the announcement strip */}
       {topMediaImages.length > 0 && (
-        <section className="relative bg-[color:var(--nf-page-bg)] w-full mt-2 sm:mt-3 md:mt-4" style={{ paddingLeft: 'env(safe-area-inset-left)', paddingRight: 'env(safe-area-inset-right)' }}>
-          <div className="nf-banner-shell mx-auto w-full">
+        <section className="relative bg-[color:var(--nf-page-bg)] w-full">
+          <div className="w-full">
             <div className="relative top-media-carousel-container">
               {topMediaImages[topMediaIndex] && (
                 <>
                   {/\.(mp4|webm|ogg|mov|avi)(\?|$)/i.test(topMediaImages[topMediaIndex]) ? (
                     <video
                       src={topMediaImages[topMediaIndex]}
-                      className="absolute inset-0 w-full h-full object-cover bg-black rounded-xl"
+                      className="absolute inset-0 w-full h-full object-cover bg-black"
                       autoPlay
                       loop
                       muted
@@ -477,7 +501,7 @@ export default function Home() {
                     <img 
                       src={topMediaImages[topMediaIndex]} 
                       alt="Top Media Carousel"
-                      className="img-fill absolute inset-0 w-full h-full object-cover rounded-xl"
+                      className="img-fill absolute inset-0 w-full h-full object-cover"
                       style={{ objectFit: 'cover', width: '100%', height: '100%', minWidth: '100%', minHeight: '100%' }}
                       key={topMediaIndex}
                       loading="eager"
@@ -506,6 +530,9 @@ export default function Home() {
 
       {/* Community - featured blog posts */}
       <SocialSneakPeek />
+
+      {/* Shop by Concern - black-and-white slats that open in colour (Admin → Concerns) */}
+      <ConcernAccordion photos={concernPhotos} />
 
       {/* What's Just Landed Section - neudeskin.com style */}
       <section className="nf-section">
@@ -622,248 +649,11 @@ export default function Home() {
         ) : null}
       </section>
 
-      {/* Shop by Category Section */}
-      <section className="nf-section relative overflow-hidden" style={{ background: 'var(--arctic-blue-background)' }}>
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="nf-section-head">
-            <h2 className="nf-section-title">Shop by Category</h2>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-5 sm:gap-6">
-            {/* Body */}
-            <div
-              className="group cursor-pointer flex flex-col items-center"
-              onClick={() => window.location.hash = '#/user/body'}
-            >
-              <div
-                className="relative w-full max-w-[200px] sm:max-w-[240px] md:max-w-[290px] aspect-square overflow-hidden rounded-3xl transition-all duration-500 group-hover:-translate-y-1.5 shadow-sm group-hover:shadow-md"
-              >
-                <img
-                  src={categoryImages['Body'] || '/IMAGES/body.webp'}
-                  alt="Body"
-                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                  onError={(e) => { e.currentTarget.style.display = 'none' }}
-                />
-              </div>
-              <h3 className="mt-3 text-xs sm:text-sm font-medium tracking-widest uppercase" style={{ color: '#2a2a2a', letterSpacing: '0.12em' }}>Body</h3>
-            </div>
+      {/* Shop by Category - tall photo cards on a contrast band (images: Admin → Homepage layout) */}
+      <CategoryShowcase images={categoryImages} />
 
-            {/* Face */}
-            <div
-              className="group cursor-pointer flex flex-col items-center"
-              onClick={() => window.location.hash = '#/user/face'}
-            >
-              <div
-                className="relative w-full max-w-[200px] sm:max-w-[240px] md:max-w-[290px] aspect-square overflow-hidden rounded-3xl transition-all duration-500 group-hover:-translate-y-1.5 shadow-sm group-hover:shadow-md"
-              >
-                <img
-                  src={categoryImages['Face'] || '/IMAGES/face.webp'}
-                  alt="Face"
-                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                  onError={(e) => { e.currentTarget.style.display = 'none' }}
-                />
-              </div>
-              <h3 className="mt-3 text-xs sm:text-sm font-medium tracking-widest uppercase" style={{ color: '#2a2a2a', letterSpacing: '0.12em' }}>Face</h3>
-            </div>
-
-            {/* Hair */}
-            <div
-              className="group cursor-pointer flex flex-col items-center"
-              onClick={() => window.location.hash = '#/user/hair'}
-            >
-              <div
-                className="relative w-full max-w-[200px] sm:max-w-[240px] md:max-w-[290px] aspect-square overflow-hidden rounded-3xl transition-all duration-500 group-hover:-translate-y-1.5 shadow-sm group-hover:shadow-md"
-              >
-                <img
-                  src={categoryImages['Hair'] || '/IMAGES/hair.webp'}
-                  alt="Hair"
-                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                  onError={(e) => { e.currentTarget.style.display = 'none' }}
-                />
-              </div>
-              <h3 className="mt-3 text-xs sm:text-sm font-medium tracking-widest uppercase" style={{ color: '#2a2a2a', letterSpacing: '0.12em' }}>Hair</h3>
-            </div>
-
-            {/* Combos */}
-            <div
-              className="group cursor-pointer flex flex-col items-center"
-              onClick={() => window.location.hash = '#/user/combos'}
-            >
-              <div
-                className="relative w-full max-w-[200px] sm:max-w-[240px] md:max-w-[290px] aspect-square overflow-hidden rounded-3xl transition-all duration-500 group-hover:-translate-y-1.5 shadow-sm group-hover:shadow-md"
-              >
-                <img
-                  src={categoryImages['Combos'] || '/IMAGES/combo.webp'}
-                  alt="Combos"
-                  className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                  onError={(e) => { e.currentTarget.style.display = 'none' }}
-                />
-              </div>
-              <h3 className="mt-3 text-xs sm:text-sm font-medium tracking-widest uppercase" style={{ color: '#2a2a2a', letterSpacing: '0.12em' }}>Combos</h3>
-            </div>
-          </div>
-        </div>
-        
-      </section>
-
-      {/* Complete Kit Banner Section */}
-      {completeKitImage && (
-        <section className="nf-section" style={{ paddingLeft: 'env(safe-area-inset-left)', paddingRight: 'env(safe-area-inset-right)' }}>
-          {/* Full width, same as the hero banner */}
-          <div className="nf-banner-shell mx-auto w-full">
-            {/* Desktop Layout - Text Overlay on Image */}
-            <div className="hidden md:block relative overflow-hidden complete-kit-container rounded-xl">
-              <img 
-                src={completeKitImage} 
-                alt="Complete Kit" 
-                className="w-full h-full object-cover rounded-xl"
-                onError={(e) => {
-                  e.currentTarget.style.display = 'none'
-                }}
-              />
-              <div className="absolute inset-0 bg-black/10 flex items-center justify-center">
-                <div className="text-center px-4">
-                  <h2 
-                    className="complete-kit-title font-light mb-4 sm:mb-6 text-white tracking-[0.15em]" 
-                    style={{
-                      fontFamily: 'var(--font-heading-family)',
-                      letterSpacing: '0.15em'
-                    }}
-                  >
-                    THE COMPLETE KIT
-                  </h2>
-                  <p className="complete-kit-description text-white/90 mb-6 sm:mb-8 font-light tracking-wide" style={{letterSpacing: '0.05em'}}>Get the full NEFOL experience in one curated bundle</p>
-                  <button
-                    onClick={() => window.location.hash = '#/user/combos'}
-                    className="complete-kit-button px-4 sm:px-6 md:px-8 py-2 sm:py-3 text-white font-medium tracking-wide uppercase transition-colors duration-200 rounded-xl"
-                    style={{ backgroundColor: 'var(--arctic-blue-primary)' }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.backgroundColor = 'var(--arctic-blue-primary-hover)'
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.backgroundColor = 'var(--arctic-blue-primary)'
-                    }}
-                  >
-                    View Kit
-                  </button>
-                </div>
-              </div>
-            </div>
-            
-            {/* Mobile Layout - Image First, Then Text and Button Below */}
-            <div className="md:hidden">
-              <div className="relative overflow-hidden rounded-xl mb-3" style={{ height: '220px' }}>
-                <img 
-                  src={completeKitImage} 
-                  alt="Complete Kit" 
-                  className="w-full h-full object-cover rounded-xl"
-                  onError={(e) => {
-                    e.currentTarget.style.display = 'none'
-                  }}
-                />
-              </div>
-              <div className="text-center px-4">
-                <h2 
-                  className="text-xl font-light mb-3 text-slate-900 tracking-[0.15em]" 
-                  style={{
-                    fontFamily: 'var(--font-heading-family)',
-                    letterSpacing: '0.15em'
-                  }}
-                >
-                  THE COMPLETE KIT
-                </h2>
-                <p className="text-sm text-slate-600 mb-4 font-light tracking-wide" style={{letterSpacing: '0.05em'}}>Get the full NEFOL experience in one curated bundle</p>
-                <button
-                  onClick={() => window.location.hash = '#/user/combos'}
-                  className="px-6 py-3 text-white font-medium tracking-wide uppercase transition-colors duration-200 rounded-xl"
-                  style={{ backgroundColor: 'var(--arctic-blue-primary)' }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.backgroundColor = 'var(--arctic-blue-primary-hover)'
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.backgroundColor = 'var(--arctic-blue-primary)'
-                  }}
-                >
-                  View Kit
-                </button>
-              </div>
-            </div>
-          </div>
-          <style>{`
-            .complete-kit-container {
-              width: 100%;
-            }
-            
-            /* Mobile - Smaller height */
-            @media (max-width: 640px) {
-              .complete-kit-container {
-                height: 250px;
-                min-height: 250px;
-              }
-              
-              .complete-kit-title {
-                font-size: 1.25rem;
-                margin-bottom: 0.75rem;
-              }
-              
-              .complete-kit-description {
-                font-size: 0.75rem;
-                margin-bottom: 1rem;
-              }
-              
-              .complete-kit-button {
-                font-size: 0.625rem;
-                padding: 0.5rem 1rem;
-              }
-            }
-            
-            /* Tablet - Medium height */
-            @media (min-width: 641px) and (max-width: 1024px) {
-              .complete-kit-container {
-                height: 320px;
-                min-height: 320px;
-              }
-              
-              .complete-kit-title {
-                font-size: 1.75rem;
-                margin-bottom: 1rem;
-              }
-              
-              .complete-kit-description {
-                font-size: 0.875rem;
-                margin-bottom: 1.5rem;
-              }
-              
-              .complete-kit-button {
-                font-size: 0.75rem;
-                padding: 0.625rem 1.25rem;
-              }
-            }
-            
-            /* Desktop - Full size */
-            @media (min-width: 1025px) {
-              .complete-kit-container {
-                height: 440px;
-                min-height: 440px;
-              }
-              
-              .complete-kit-title {
-                font-size: 2.25rem;
-                margin-bottom: 1.5rem;
-              }
-              
-              .complete-kit-description {
-                font-size: 1rem;
-                margin-bottom: 2rem;
-              }
-              
-              .complete-kit-button {
-                font-size: 0.875rem;
-                padding: 0.75rem 2rem;
-              }
-            }
-          `}</style>
-        </section>
-      )}
+      {/* Customer reviews - approved 5★ reviews picked in Admin → Product Reviews ("Show on homepage") */}
+      <ReviewsShowcase />
 
       {/* Nefol Collection Section */}
       {nefolCollection.image && (
@@ -975,162 +765,11 @@ export default function Home() {
         </section>
       )}
 
-      {/* Natural Beauty Section */}
-      {naturalBeauty.image && (
-        <section className="nf-section bg-[color:var(--nf-page-bg)]">
-          <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 sm:gap-8 lg:gap-12 items-center">
-              <div className="text-left">
-                <h2 className="nf-section-title nf-section-title--left mb-4">{naturalBeauty.title}</h2>
-                <h3 className="text-base sm:text-lg font-light mb-2 sm:mb-3 tracking-wide" style={{color: 'var(--nf-text-muted)', letterSpacing: '0.05em'}}>
-                  {naturalBeauty.subtitle}
-                </h3>
-                <p className="text-sm sm:text-base font-light mb-5 sm:mb-6 leading-relaxed" style={{color: 'var(--nf-text-muted)', letterSpacing: '0.02em'}}>
-                  {naturalBeauty.description}
-                </p>
-                <button 
-                  onClick={() => window.location.hash = `#/user${naturalBeauty.buttonLink || '/shop'}`}
-                  className="px-6 sm:px-8 py-3 text-white font-medium transition-all duration-300 text-xs sm:text-sm tracking-wide uppercase rounded-xl"
-                  style={{ backgroundColor: 'var(--nf-primary)' }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.backgroundColor = 'var(--nf-primary-hover)'
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.backgroundColor = 'var(--nf-primary)'
-                  }}
-                >
-                  {naturalBeauty.buttonText}
-                </button>
-              </div>
-              <div className="relative lg:order-2 rounded-xl overflow-hidden" style={{ width: '100%', maxWidth: '100%' }}>
-                <div className="relative w-full overflow-hidden">
-                  <img 
-                    src={naturalBeauty.image}
-                    alt="Natural Beauty"
-                    className="rounded-xl w-full h-auto"
-                    style={{ 
-                      display: 'block',
-                      objectFit: 'contain',
-                      objectPosition: 'center'
-                    }}
-                    onError={(e) => {
-                      e.currentTarget.style.display = 'none'
-                    }}
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
+      {/* Science of Botanicals - pinned background video (Admin → Homepage layout) with cards scrolling over it */}
+      <BotanicalScience video={scienceMedia.video} poster={scienceMedia.poster} />
 
-      {/* Ingredients Section - Blue Pea Featured (like neudeskin's milk) */}
-      <section className="nf-section relative overflow-hidden" style={{ backgroundColor: 'var(--arctic-blue-background)' }}>
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 relative z-10">
-          <div className="nf-section-head">
-            <h2 className="nf-section-title">Our Star Ingredient</h2>
-            <p className="nf-section-sub">Discover the power of nature's finest ingredients</p>
-          </div>
-          
-          {/* Blue Pea - Featured Ingredient (full content width, like the other sections) */}
-          <div>
-            <div 
-              className="bg-white rounded-2xl sm:rounded-3xl overflow-hidden shadow-lg hover:shadow-xl transition-all duration-300 cursor-pointer group"
-              onClick={() => window.location.hash = '#/user/ingredients'}
-                    style={{ 
-                      border: '1px solid rgba(125, 211, 211, 0.3)',
-                      transition: 'all 0.3s ease'
-                    }}
-            >
-              <div className="grid grid-cols-1 md:grid-cols-[5fr_7fr] gap-0">
-                {/* Image Section */}
-                <div className="relative overflow-hidden" style={{ aspectRatio: '1 / 1', minHeight: '260px' }}>
-                  <div
-                    className="absolute inset-0 flex items-center justify-center"
-                      style={{
-                        WebkitMaskImage: 'radial-gradient(circle at center, rgba(0,0,0,1) 60%, rgba(0,0,0,0) 100%)',
-                        maskImage: 'radial-gradient(circle at center, rgba(0,0,0,1) 60%, rgba(0,0,0,0) 100%)',
-                        backgroundColor: 'var(--arctic-blue-light)'
-                      }}
-                  >
-                    <img
-                      src="/IMAGES/blue pea.webp"
-                      alt="Blue Pea (Aprajita)"
-                      className="w-full h-full object-contain transform transition-transform duration-500 group-hover:scale-110 rounded-xl"
-                      style={{ filter: 'drop-shadow(0 20px 40px rgba(0,0,0,0.15))' }}
-                      onError={(e) => {
-                        e.currentTarget.style.display = 'none'
-                      }}
-                    />
-                  </div>
-                  {/* Arctic Blue accent */}
-                  <div 
-                    className="absolute bottom-0 left-0 right-0 h-2 opacity-0 group-hover:opacity-100 transition-opacity duration-300"
-                    style={{ backgroundColor: 'var(--arctic-blue-primary)' }}
-                  />
-                </div>
-                
-                {/* Content Section */}
-                <div className="p-5 sm:p-7 lg:p-10 flex flex-col justify-center">
-                  <div className="mb-3">
-                    <span 
-                      className="inline-block px-3 py-1 text-xs sm:text-sm font-medium rounded-full mb-3"
-                      style={{ 
-                        backgroundColor: 'var(--arctic-blue-light)',
-                        color: 'var(--arctic-blue-primary-dark)'
-                      }}
-                    >
-                      STAR INGREDIENT
-                    </span>
-                    <h3 
-                      className="text-xl sm:text-2xl lg:text-3xl font-light mb-2 sm:mb-3 tracking-[0.1em]" 
-                      style={{
-                        color: 'var(--nf-text)',
-                        fontFamily: 'var(--font-heading-family)',
-                        letterSpacing: '0.1em'
-                      }}
-                    >
-                      Blue Pea (Tag as Aprajita, Butterfly Pea Flower, Blue Pea Flower)
-                    </h3>
-                    <p className="text-xs sm:text-sm italic font-light tracking-wide" style={{color: '#999', letterSpacing: '0.05em'}}>
-                      Aprajita ? Shankhpushpi
-                    </p>
-                  </div>
-                  
-                  <p className="text-sm sm:text-base font-light leading-relaxed mb-5 tracking-wide" style={{color: 'var(--nf-text-muted)', letterSpacing: '0.02em'}}>
-                    Rich in powerful antioxidants such as anthocyanins, flavonoids, and polyphenols, Blue Pea is celebrated for its skin-brightening, anti-inflammatory, and soothing properties. This vibrant flower helps neutralize free radicals and protect the skin from oxidative stress.
-                  </p>
-                  
-                  <div className="flex flex-wrap gap-2 mb-5">
-                    <span className="px-3 py-1 text-xs rounded-full" style={{ backgroundColor: 'var(--arctic-blue-lighter)', color: 'var(--arctic-blue-primary-dark)' }}>Antioxidant</span>
-                    <span className="px-3 py-1 text-xs rounded-full" style={{ backgroundColor: 'var(--arctic-blue-lighter)', color: 'var(--arctic-blue-primary-dark)' }}>Brightening</span>
-                    <span className="px-3 py-1 text-xs rounded-full" style={{ backgroundColor: 'var(--arctic-blue-lighter)', color: 'var(--arctic-blue-primary-dark)' }}>Anti-Inflammatory</span>
-                    <span className="px-3 py-1 text-xs rounded-full" style={{ backgroundColor: 'var(--arctic-blue-lighter)', color: 'var(--arctic-blue-primary-dark)' }}>Soothing</span>
-                  </div>
-                  
-                  <button
-                    className="self-start px-6 sm:px-8 py-3 text-sm sm:text-base font-medium transition-all duration-300 uppercase tracking-wide rounded-xl"
-                    style={{ 
-                      backgroundColor: 'var(--arctic-blue-primary)',
-                      color: '#fff',
-                      border: 'none'
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.backgroundColor = 'var(--arctic-blue-primary-hover)'
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.backgroundColor = 'var(--arctic-blue-primary)'
-                    }}
-                  >
-                    Learn More
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-        
-      </section>
+      {/* Ingredients - botanical cards drifting right to left (links to each ingredient page) */}
+      <IngredientMarquee />
 
       {/* Happy customers - Google reviews chosen in Admin → Google reviews (hidden until connected) */}
       <GoogleReviewsSection />

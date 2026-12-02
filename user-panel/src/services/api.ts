@@ -67,7 +67,8 @@ export interface Review {
   id: number
   order_id: string
   product_id: number
-  customer_email: string
+  /** Not returned by the public reviews endpoint (kept private) */
+  customer_email?: string
   customer_name: string
   rating: number
   title: string
@@ -75,6 +76,8 @@ export interface Review {
   images: any[]
   is_verified: boolean
   is_featured: boolean
+  /** Reviewer's profile photo when the review email belongs to an account that set one */
+  customer_avatar?: string | null
   points_awarded: number
   status: string
   created_at: string

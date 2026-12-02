@@ -62,7 +62,9 @@ function formatMethod(method?: string, cod?: boolean) {
   if (cod || method === 'cod') return 'COD'
   if (method === 'razorpay') return 'Razorpay'
   if (method === 'coins+razorpay') return 'Coins + Pay'
-  if (method === 'coins') return 'Coins'
+  if (method === 'coins') return 'Coins (free)'
+  if (method === 'coupon') return 'Coupon (free)'
+  if (method === 'coupon+coins') return 'Coupon + Coins (free)'
   return method || '—'
 }
 
@@ -149,12 +151,16 @@ export default function Orders() {
         method: 'PUT', headers: authHeaders,
         body: JSON.stringify({ status: newStatus }),
       })
-      if (!res.ok) {
-        const d = await res.json()
-        throw new Error(d.error || 'Update failed')
-      }
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(d.error || 'Update failed')
       await load()
-      notify('success', `Order updated to ${newStatus}`)
+      const refund = d?.refund
+      if (newStatus === 'cancelled' && refund?.message) {
+        const type = refund.status === 'failed' ? 'error' : refund.status === 'manual' ? 'info' : 'success'
+        notify(type, `Order cancelled. ${refund.message}`)
+      } else {
+        notify('success', `Order updated to ${newStatus}`)
+      }
     } catch (e: any) {
       notify('error', e.message || 'Update failed')
     }
@@ -172,8 +178,25 @@ export default function Orders() {
       body: JSON.stringify({ orderIds: selected, status: newStatus }),
     })
     if (!res.ok) { notify('error', 'Bulk update failed'); return }
+    const d = await res.json().catch(() => ({}))
     await load()
-    notify('success', `${selected.length} orders marked ${newStatus}`)
+    if (newStatus === 'cancelled' && d?.refunds) {
+      const r: Record<string, number> = d.refunds
+      const parts = [
+        r.processing && `${r.processing} refund${r.processing > 1 ? 's' : ''} started on Razorpay`,
+        r.manual && `${r.manual} COD to refund by hand`,
+        r.failed && `${r.failed} refund${r.failed > 1 ? 's' : ''} failed`,
+      ].filter(Boolean)
+      const failures: { order_number: string; error: string }[] = d.refund_failures || []
+      const summary = `${selected.length} orders cancelled.${parts.length ? ' ' + parts.join(', ') + '.' : ''}`
+      if (failures.length) {
+        notify('error', `${summary} Failed: ${failures.map(f => f.order_number).join(', ')}. Retry them in Cancellations & refunds.`)
+      } else {
+        notify(r.manual ? 'info' : 'success', summary)
+      }
+    } else {
+      notify('success', `${selected.length} orders marked ${newStatus}`)
+    }
   }
 
   const exportCsv = async () => {
@@ -551,7 +574,7 @@ function ActionsMenu({ order, onUpdateStatus }: { order: Order; onUpdateStatus: 
         onClose={() => setShowCancel(false)}
         onConfirm={() => { onUpdateStatus(order.id, 'cancelled'); setShowCancel(false) }}
         title="Cancel this order?"
-        description="This will also cancel the shipment on Shiprocket if one exists. This action cannot be undone."
+        description="This also cancels the Shiprocket shipment if one exists and refunds an online payment through Razorpay. This action cannot be undone."
         confirmText="Cancel Order"
       />
     </div>

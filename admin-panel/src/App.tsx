@@ -22,6 +22,7 @@ import DiscountPopupManager from './pages/DiscountPopupManager'
 import UserDetail from './pages/users/UserDetail'
 import Shipments from './pages/sales/Shipments'
 import OrderDetails from './pages/sales/OrderDetails'
+import Cancellations from './pages/sales/Cancellations'
 import LoginPage from './pages/Login'
 import StaffOnboarding from './pages/StaffOnboarding'
 import CMSManagement from './pages/cms/CMSManagement'
@@ -210,6 +211,7 @@ export default function App() {
             <Route path="orders/:orderNumber" element={<OrderDetails />} />
             <Route path="shipments" element={<Shipments />} />
             <Route path="returns" element={<Returns />} />
+            <Route path="cancellations" element={<Cancellations />} />
             
             {/* ========== CUSTOMERS & USERS ========== */}
             <Route path="customers" element={<Customers />} />

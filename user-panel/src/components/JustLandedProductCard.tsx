@@ -1,12 +1,14 @@
 import React from 'react'
 import ReviewsLink from './ReviewsLink'
-import { Star, Eye } from 'lucide-react'
+import { Star, Eye, ShoppingBag } from 'lucide-react'
 import PricingDisplay from './PricingDisplay'
 import VerifiedBadge from './VerifiedBadge'
 import WishlistButton from './WishlistButton'
 import { createImageErrorHandler } from '../utils/imageUtils'
 import CardHoverImage, { hoverImageOf } from './CardHoverImage'
 import ProductCardBadges, { cardBadgesOf } from './ProductCardBadges'
+import { useCart } from '../contexts/CartContext'
+import { isOutOfStock, toCartProduct } from '../utils/stock'
 
 type JustLandedProduct = {
   id?: number
@@ -55,6 +57,7 @@ export default function JustLandedProductCard({
   reviewStats,
   eagerImage = false,
   layout = 'carousel',
+  addToCart = false,
 }: {
   product: JustLandedProduct
   globalIndex: number
@@ -63,6 +66,8 @@ export default function JustLandedProductCard({
   eagerImage?: boolean
   /** 'grid' when the card sits in a multi-column grid (2 per row on phones): compact type, wrapping price row */
   layout?: 'carousel' | 'grid'
+  /** Show Add to Cart (adds straight to the cart) instead of the View link */
+  addToCart?: boolean
 }) {
   const slug = product.slug || ''
   const dbStats = reviewStats[slug]
@@ -146,11 +151,37 @@ export default function JustLandedProductCard({
           />
         </div>
 
-        <a href={`#/user/product/${product.slug}`} className="nefol-product-card__cta">
-          <Eye className="h-4 w-4 shrink-0" />
-          <span>View</span>
-        </a>
+        {addToCart ? (
+          <CardAddToCart product={product} />
+        ) : (
+          <a href={`#/user/product/${product.slug}`} className="nefol-product-card__cta">
+            <Eye className="h-4 w-4 shrink-0" />
+            <span>View</span>
+          </a>
+        )}
       </div>
     </article>
+  )
+}
+
+/** Card-styled Add to Cart: same stock rule as the PDP, and the cart's own stock guard applies too. */
+function CardAddToCart({ product }: { product: JustLandedProduct }) {
+  const { addItem } = useCart()
+  const soldOut = isOutOfStock(product as any)
+  return (
+    <button
+      type="button"
+      disabled={soldOut}
+      onClick={() => {
+        if (soldOut || !addItem) return
+        addItem(toCartProduct(product as any)).catch(() => {
+          /* CartContext surfaces its own error state */
+        })
+      }}
+      className={`nefol-product-card__cta${soldOut ? ' cursor-not-allowed opacity-50' : ''}`}
+    >
+      <ShoppingBag className="h-4 w-4 shrink-0" aria-hidden="true" />
+      <span>{soldOut ? 'Out of stock' : 'Add to Cart'}</span>
+    </button>
   )
 }

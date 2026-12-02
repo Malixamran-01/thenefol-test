@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getApiBase, resolveMediaUrl } from '../utils/apiBase'
+import { IMAGE_GUIDES, guideImage } from '../utils/devImageGuides'
 
 export type Concern = {
   id: number
@@ -24,7 +25,10 @@ export function fetchConcerns(): Promise<Concern[]> {
         return r.json()
       })
       .then((rows: Concern[]) =>
-        (Array.isArray(rows) ? rows : []).map((c) => ({ ...c, image_url: c.image_url ? resolveMediaUrl(c.image_url) : null }))
+        (Array.isArray(rows) ? rows : []).map((c) => ({
+          ...c,
+          image_url: c.image_url ? resolveMediaUrl(c.image_url) : IMAGE_GUIDES ? guideImage('tile', c.name) : null,
+        }))
       )
       .catch(() => {
         cache = null // retry on next mount

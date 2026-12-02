@@ -204,18 +204,27 @@ export default function OrderDetails() {
 
   useEffect(() => { load() }, [orderNumber])
 
-  const updateStatus = async () => {
+  /** `statusOverride` lets one-click buttons (Cancel) send their status without waiting for a re-render */
+  const updateStatus = async (statusOverride?: string) => {
     if (!order) return
+    const status = statusOverride || newStatus
     setUpdatingStatus(true)
     try {
       const res = await fetch(`${apiBase}/orders/${order.id}`, {
         method: 'PUT', headers: authHeaders,
-        body: JSON.stringify({ status: newStatus, note }),
+        body: JSON.stringify({ status, note }),
       })
       if (!res.ok) throw new Error('Failed to update status')
+      const updated = await res.json().catch(() => null)
       await load()
       setNote('')
-      notify('success', 'Status updated')
+      // Cancelling refunds the customer: say what happened to the money
+      const refund = updated?.refund
+      if (refund?.message) {
+        notify(refund.status === 'failed' ? 'error' : refund.status === 'manual' ? 'info' : 'success', `Order cancelled. ${refund.message}`)
+      } else {
+        notify('success', 'Status updated')
+      }
     } catch (e: any) {
       notify('error', e?.message || 'Failed to update')
     } finally {
@@ -387,17 +396,17 @@ export default function OrderDetails() {
           {/* Quick actions */}
           <div className="flex items-center gap-2 flex-wrap">
             {order.status !== 'shipped' && order.status !== 'delivered' && order.status !== 'cancelled' && (
-              <button onClick={() => { setNewStatus('shipped'); setTimeout(updateStatus, 0) }} className="px-3 py-2 text-xs font-medium rounded-lg text-white bg-blue-600 hover:bg-blue-700 transition-colors">
+              <button onClick={() => { setNewStatus('shipped'); updateStatus('shipped') }} className="px-3 py-2 text-xs font-medium rounded-lg text-white bg-blue-600 hover:bg-blue-700 transition-colors">
                 Mark Shipped
               </button>
             )}
             {order.status !== 'delivered' && order.status !== 'cancelled' && (
-              <button onClick={() => { setNewStatus('delivered'); setTimeout(updateStatus, 0) }} className="px-3 py-2 text-xs font-medium rounded-lg text-white bg-emerald-600 hover:bg-emerald-700 transition-colors">
+              <button onClick={() => { setNewStatus('delivered'); updateStatus('delivered') }} className="px-3 py-2 text-xs font-medium rounded-lg text-white bg-emerald-600 hover:bg-emerald-700 transition-colors">
                 Mark Delivered
               </button>
             )}
             {order.status !== 'cancelled' && (
-              <button onClick={() => { if (window.confirm('Cancel this order? This will also cancel the Shiprocket shipment.')) { setNewStatus('cancelled'); setTimeout(updateStatus, 0) } }} className="px-3 py-2 text-xs font-medium rounded-lg border border-red-200 text-red-600 bg-red-50 hover:bg-red-100 transition-colors">
+              <button onClick={() => { if (window.confirm('Cancel this order? This also cancels the Shiprocket shipment and refunds an online payment to the customer through Razorpay.')) { setNewStatus('cancelled'); updateStatus('cancelled') } }} className="px-3 py-2 text-xs font-medium rounded-lg border border-red-200 text-red-600 bg-red-50 hover:bg-red-100 transition-colors">
                 Cancel Order
               </button>
             )}
@@ -489,7 +498,9 @@ export default function OrderDetails() {
                     order.payment_method === 'cod' ? 'Cash on Delivery' :
                     order.payment_method === 'razorpay' ? 'Razorpay (Online)' :
                     order.payment_method === 'coins+razorpay' ? 'Coins + Razorpay' :
-                    order.payment_method === 'coins' ? 'Nefol Coins' :
+                    order.payment_method === 'coins' ? 'Nefol Coins (free of cost)' :
+                    order.payment_method === 'coupon' ? 'Coupon (free of cost)' :
+                    order.payment_method === 'coupon+coins' ? 'Coupon + Nefol Coins (free of cost)' :
                     order.payment_method || '—'
                   } />
                   <InfoBlock label="Payment Status" value={<PaymentBadge status={payStatus} />} />
@@ -643,7 +654,7 @@ export default function OrderDetails() {
                   />
                 </div>
                 <button
-                  onClick={updateStatus}
+                  onClick={() => updateStatus()}
                   disabled={updatingStatus || newStatus === order.status}
                   className="w-full py-2 text-sm font-medium rounded-lg text-white transition-opacity disabled:opacity-50"
                   style={{ background: 'var(--brand-accent)' }}
