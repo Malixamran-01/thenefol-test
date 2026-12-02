@@ -24,6 +24,10 @@
  *  20  Google reviews: google_reviews_config (encrypted OAuth token, location) + google_reviews
  *  21  Per-product GST: product_gst_schedules (scheduled rate changes from admin bulk edit)
  *  22  Pickup warehouses: pickup_warehouses (+ shiprocket_shipments.pickup_location)
+ *  23  Homepage reviews carousel: product_reviews.show_on_homepage
+ *  24  Order cancellations & Razorpay refunds: order_cancellations (+ refund_error, manual / not_required
+ *      refund states), orders payment & cancellation columns
+ *  25  CMS home page row (quote banners above the footer, concern panel photos, science video)
  *
  * Full app schema is applied on backend startup via ensureSchema() in src/utils/schema.ts.
  * This script is safe to re-run (IF NOT EXISTS / ADD COLUMN IF NOT EXISTS).
@@ -2135,6 +2139,103 @@ async function runMigration() {
     `);
     // Add warehouses in Admin → Shipments → Warehouses; locations already in Shiprocket show up there too
     console.log('  ✅ pickup_warehouses ready');
+
+    // ── Step 23: Homepage reviews carousel ────────────────────────────────────
+    // Admin → Product Reviews: approved 5★ reviews ticked "Show on homepage" fill the homepage carousel.
+    // Same column as ensureSchema() in src/utils/schema.ts.
+    console.log('📝 Step 23: Homepage reviews — product_reviews.show_on_homepage…');
+    await pool.query(`
+      ALTER TABLE product_reviews ADD COLUMN IF NOT EXISTS show_on_homepage BOOLEAN NOT NULL DEFAULT false;
+    `);
+    const homepageReviews = await pool.query(`SELECT COUNT(*)::int AS n FROM product_reviews WHERE show_on_homepage`);
+    console.log(`  ✅ product_reviews.show_on_homepage ready (${homepageReviews.rows[0].n} picked for the homepage)`);
+
+    // ── Step 24: Order cancellations & Razorpay refunds ───────────────────────
+    // Customer cancellation requests and admin cancellations, each with its refund: started on Razorpay for
+    // online payments (settled by the refund.processed / refund.failed webhooks), 'manual' when cash on
+    // delivery was collected (staff pay it back, then mark it refunded), 'not_required' when nothing was paid.
+    // Same DDL as ensureSchema() in src/utils/schema.ts; payment columns match routes/payment.ts.
+    console.log('📝 Step 24: Order cancellations & refunds…');
+    await pool.query(`
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_status TEXT;
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS razorpay_order_id TEXT;
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS razorpay_payment_id TEXT;
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivered_at TIMESTAMPTZ;
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancellation_requested_at TIMESTAMPTZ;
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS can_cancel BOOLEAN DEFAULT true;
+      ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancellation_deadline TIMESTAMPTZ;
+
+      CREATE TABLE IF NOT EXISTS order_cancellations (
+        id SERIAL PRIMARY KEY,
+        order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE RESTRICT,
+        order_number TEXT NOT NULL,
+        user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+        cancellation_reason TEXT NOT NULL,
+        cancellation_type TEXT NOT NULL DEFAULT 'full' CHECK (cancellation_type IN ('full', 'partial')),
+        items_to_cancel JSONB,
+        refund_amount NUMERIC(12,2) NOT NULL,
+        refund_status TEXT NOT NULL DEFAULT 'pending',
+        refund_method TEXT,
+        refund_id TEXT,
+        razorpay_refund_id TEXT,
+        refund_error TEXT,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'cancelled')),
+        admin_notes TEXT,
+        processed_by INTEGER REFERENCES staff_users(id) ON DELETE SET NULL,
+        processed_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+      -- Razorpay's reason when a refund fails (shown in Admin → Cancellations & refunds)
+      ALTER TABLE order_cancellations ADD COLUMN IF NOT EXISTS refund_error TEXT;
+
+      CREATE INDEX IF NOT EXISTS idx_order_cancellations_order ON order_cancellations(order_id);
+      CREATE INDEX IF NOT EXISTS idx_order_cancellations_order_number ON order_cancellations(order_number);
+      CREATE INDEX IF NOT EXISTS idx_order_cancellations_user ON order_cancellations(user_id);
+      CREATE INDEX IF NOT EXISTS idx_order_cancellations_status ON order_cancellations(status);
+      CREATE INDEX IF NOT EXISTS idx_order_cancellations_refund_status ON order_cancellations(refund_status);
+      CREATE INDEX IF NOT EXISTS idx_order_cancellations_created_at ON order_cancellations(created_at DESC);
+
+      -- Allowed refund states, including 'manual' and 'not_required' (replaces the older, shorter check)
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint
+           WHERE conname = 'order_cancellations_refund_status_check'
+             AND pg_get_constraintdef(oid) LIKE '%not_required%'
+        ) THEN
+          ALTER TABLE order_cancellations DROP CONSTRAINT IF EXISTS order_cancellations_refund_status_check;
+          ALTER TABLE order_cancellations ADD CONSTRAINT order_cancellations_refund_status_check
+            CHECK (refund_status IN ('pending', 'processing', 'processed', 'failed', 'rejected', 'manual', 'not_required'));
+        END IF;
+      END $$;
+    `);
+    const refundStats = await pool.query(`
+      SELECT COUNT(*) FILTER (WHERE status = 'pending')::int AS requests,
+             COUNT(*) FILTER (WHERE status = 'approved' AND refund_status IN ('pending', 'failed', 'manual'))::int AS to_sort_out
+        FROM order_cancellations
+    `);
+    const rs = refundStats.rows[0];
+    // Razorpay dashboard → Webhooks: enable refund.processed and refund.failed for /api/payment/razorpay/webhook
+    console.log(`  ✅ order_cancellations ready (${rs.requests} request(s) waiting; ${rs.to_sort_out} refund(s) to sort out in Admin → Cancellations & refunds)`);
+
+    // ── Step 25: CMS home page (quote banners, concern panel photos, science video) ──
+    // Homepage-managed content, including the quote banners shown above the footer on every page, is
+    // stored as cms_sections of the 'home' page (section_type 'quote_banners' etc.). The backend creates
+    // the page on startup; this makes sure it exists before the admin saves anything. Insert-only.
+    console.log('📝 Step 25: CMS home page…');
+    await pool.query(`
+      INSERT INTO cms_pages (slug, title, meta_description)
+      VALUES ('home', 'Home', 'Discover premium natural skincare products')
+      ON CONFLICT (slug) DO NOTHING;
+    `);
+    const quoteSection = await pool.query(`
+      SELECT jsonb_array_length(COALESCE(s.content->'items', '[]'::jsonb))::int AS n
+        FROM cms_sections s JOIN cms_pages p ON p.id = s.page_id
+       WHERE p.slug = 'home' AND s.section_type = 'quote_banners'
+    `);
+    // Without saved banners the storefront shows four built-in quotes (common/src/quoteBanners.ts)
+    console.log(`  ✅ home page ready (${quoteSection.rows[0]?.n ?? 0} quote banner(s) saved; defaults show until one is ready)`);
 
     console.log('✅ Migration completed successfully!');
     process.exit(0);
